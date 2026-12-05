@@ -32,7 +32,9 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
           set -o pipefail
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" 'platform-tools' 'platforms;android-37' 'ndk;29.0.14206865' 'cmake;3.22.1'
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --channel=3 'platforms;android-37.0'
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" 'platform-tools' 'ndk;29.0.14206865' 'cmake;3.22.1'
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list_installed | grep -E 'platforms;android-37|build-tools;'
       - name: Build independent debug APK
         run: |
           chmod +x gradlew
