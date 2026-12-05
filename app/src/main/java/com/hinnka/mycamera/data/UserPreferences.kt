@@ -428,7 +428,13 @@ class UserPreferences internal constructor(
         if (hasCurrentMaxPreferences) {
             p[K.USE_JPG_MAX] ?: false
         } else {
-            !storedUseRaw && (legacyMultiFrameEnabled || p[K.LEGACY_USE_HDR_COMPOSITION] == true)
+            // Fresh installs start in computational PHOTO mode. Preserve explicit
+            // legacy choices rather than silently changing an existing setup.
+            val freshPhotoMode = !p.contains(K.LEGACY_USE_MULTI_FRAME) &&
+                !p.contains(K.LEGACY_USE_SUPER_RESOLUTION) &&
+                !p.contains(K.LEGACY_USE_HDR_COMPOSITION)
+            !storedUseRaw && (legacyMultiFrameEnabled ||
+                p[K.LEGACY_USE_HDR_COMPOSITION] == true || freshPhotoMode)
         }
     }) { p, v -> p[K.USE_JPG_MAX] = v }
     /** HDR+：RAW 多帧融合。 */
@@ -458,7 +464,7 @@ class UserPreferences internal constructor(
     var jpgMultiFrameDenoiseOutputScale: Float by stored({ p ->
         p[K.JPG_MULTI_FRAME_DENOISE_OUTPUT_SCALE]?.let {
             MultiFrameConfig.normalizeOutputScale(outputScale = it, fallback = MultiFrameConfig.DEFAULT_SUPER_RESOLUTION_SCALE)
-        } ?: MultiFrameConfig.DEFAULT_SUPER_RESOLUTION_SCALE
+        } ?: 2f
     }) { p, v ->
         p[K.JPG_MULTI_FRAME_DENOISE_OUTPUT_SCALE] =
             MultiFrameConfig.normalizeOutputScale(outputScale = v, fallback = MultiFrameConfig.DEFAULT_SUPER_RESOLUTION_SCALE)

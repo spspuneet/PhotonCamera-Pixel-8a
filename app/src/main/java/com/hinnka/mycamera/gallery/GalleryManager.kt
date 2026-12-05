@@ -3983,6 +3983,7 @@ object GalleryManager {
         useSuperResolution: Boolean = false,
         superResolutionScale: Float = 1.0f,
     ) = withContext(Dispatchers.IO) {
+        var ownedBitmap: Bitmap? = null
         try {
             val photoDir = getPhotoDir(context, photoId)
             val metadata = loadMetadata(context, photoId) ?: return@withContext
@@ -3998,9 +3999,13 @@ object GalleryManager {
             )
 
             if (result == null) return@withContext
+            ownedBitmap = result
 
             if (metadata.isMirrored) {
-                result = BitmapUtils.flipHorizontal(result)
+                val original = result
+                result = BitmapUtils.flipHorizontal(original)
+                ownedBitmap = result
+                if (original !== result) original.recycle()
             }
 
             val previewBitmap = result
@@ -4013,6 +4018,10 @@ object GalleryManager {
             if (shouldAutoSave) {
                 val metadata = loadMetadata(context, photoId) ?: return@withContext
                 val exportBitmap = if (hasHighQualityPhoto(context, photoId)) {
+                    // The export decodes the saved original; do not retain a second
+                    // full-size copy of the stacked image while that happens.
+                    previewBitmap.recycle()
+                    ownedBitmap = null
                     null
                 } else {
                     PLog.w(TAG, "Internal HEIC unavailable; exporting stacked preview bitmap")
@@ -4030,9 +4039,12 @@ object GalleryManager {
                     photoQuality
                 )
             }
-            result.recycle()
+        } catch (e: OutOfMemoryError) {
+            PLog.e(TAG, "Insufficient memory saving YUV stacked photo", e)
         } catch (e: Exception) {
             PLog.e(TAG, "Failed to savePhoto", e)
+        } finally {
+            ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
         }
     }
 

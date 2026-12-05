@@ -1,6 +1,8 @@
 package com.hinnka.mycamera.processor
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.ColorSpace
 import android.graphics.ImageFormat
 import android.opengl.EGL14
@@ -268,6 +270,9 @@ class GlesYuvStacker(
     private val highPrecisionInput = inputFormat == ImageFormat.YCBCR_P010
     private val outputScaleFactor = MultiFrameConfig.normalizeOutputScale(outputScale)
     private val outputUpscaleEnabled = outputScaleFactor > MultiFrameConfig.MIN_OUTPUT_SCALE
+    private val useTiledSabreOutput get() = sabreMode && outputUpscaleEnabled
+    private val outputTileWidth get() = min(OUTPUT_TILE_EDGE, renderOutputWidth)
+    private val outputTileHeight get() = min(OUTPUT_TILE_EDGE, renderOutputHeight)
     private val lumaInternalFormat = if (highPrecisionInput) GLES30.GL_R16F else GLES30.GL_R8
     private val chromaInternalFormat = if (highPrecisionInput) GLES30.GL_RG16F else GLES30.GL_RG8
     private val chromaWidth = (width + 1) / 2
@@ -340,14 +345,28 @@ class GlesYuvStacker(
 
             timing.frame("output")
             if (outputUpscaleEnabled) resolveSabreAccumulator()
-            normalizeOutput()
-            timing.cpu("scheduler.yield") { GlesGpuScheduler.yieldToUiRenderer() }
-            val bitmap = readOutputBitmap() ?: return null
+            val bitmap = if (useTiledSabreOutput) {
+                // No future stage samples the camera frames after the native-grid resolve.
+                // Retire external imports and return camera buffers before allocating the
+                // enlarged destination. All SafeImage closes are idempotent.
+                GlesGpuCompletion.awaitSubmittedWork("YUV fusion complete", ::checkGlError)
+                inputSamplingComplete = true
+                hardwareInput.release()
+                images.forEach { it.close() }
+                readTiledSabreOutput()
+            } else {
+                normalizeOutput()
+                timing.cpu("scheduler.yield") { GlesGpuScheduler.yieldToUiRenderer() }
+                readOutputBitmap()
+            } ?: return null
             RawStackRuntimeDebug.i(TAG) {
                 "GLES YUV stacking completed in ${System.currentTimeMillis() - startTime}ms"
             }
             succeeded = true
             return bitmap
+        } catch (e: OutOfMemoryError) {
+            PLog.e(TAG, "Insufficient memory for YUV stack output", e)
+            return null
         } catch (e: Exception) {
             PLog.e(TAG, "GLES YUV stacking failed", e)
             return null
@@ -713,10 +732,13 @@ class GlesYuvStacker(
         val maxTextureSize = IntArray(1)
         GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, maxTextureSize, 0)
         val maxSize = maxTextureSize[0].coerceAtLeast(1)
-        if (width > maxSize || height > maxSize ||
-            gpuOutputWidth > maxSize || gpuOutputHeight > maxSize ||
-            renderOutputWidth > maxSize || renderOutputHeight > maxSize
-        ) {
+        val outputFits = if (useTiledSabreOutput) {
+            outputTileWidth <= maxSize && outputTileHeight <= maxSize
+        } else {
+            gpuOutputWidth <= maxSize && gpuOutputHeight <= maxSize &&
+                renderOutputWidth <= maxSize && renderOutputHeight <= maxSize
+        }
+        if (width > maxSize || height > maxSize || !outputFits) {
             throw IllegalStateException(
                 "YUV GLES output ${renderOutputWidth}x$renderOutputHeight " +
                     "(gpu=${gpuOutputWidth}x$gpuOutputHeight) exceeds GL_MAX_TEXTURE_SIZE=$maxSize",
@@ -810,8 +832,12 @@ class GlesYuvStacker(
             accumulatorTexture = createTexture2D(width, height, GLES30.GL_RGBA16F, GLES30.GL_NEAREST)
         }
         currentAccumulatorTexture = accumulatorTexture
-        outputTexture = createTexture2D(gpuOutputWidth, gpuOutputHeight, GLES30.GL_RGBA8, GLES30.GL_NEAREST)
-        if (cpuRotateReadback) {
+        outputTexture = createTexture2D(
+            if (useTiledSabreOutput) outputTileWidth else gpuOutputWidth,
+            if (useTiledSabreOutput) outputTileHeight else gpuOutputHeight,
+            GLES30.GL_RGBA8, GLES30.GL_NEAREST,
+        )
+        if (cpuRotateReadback && !useTiledSabreOutput) {
             readbackTexture = createTexture2D(renderOutputWidth, renderOutputHeight, GLES30.GL_RGBA8, GLES30.GL_NEAREST)
         }
 
@@ -2222,10 +2248,13 @@ class GlesYuvStacker(
         targetTexture: Int,
         applyDenoise: Boolean,
         label: String,
+        targetWidth: Int = gpuOutputWidth,
+        targetHeight: Int = gpuOutputHeight,
+        transformOverride: FloatArray? = null,
     ) {
         val program = if (outputUpscaleEnabled) lanczosOutputProgram else normalizeProgram
         bindFramebufferOutput(targetTexture, label)
-        GLES30.glViewport(0, 0, gpuOutputWidth, gpuOutputHeight)
+        GLES30.glViewport(0, 0, targetWidth, targetHeight)
         GLES30.glUseProgram(program)
         if (sabreMode && !outputUpscaleEnabled) {
             bindTexture(program, "uLumaAccumulator", 0, lumaAccumulatorTexture)
@@ -2234,7 +2263,7 @@ class GlesYuvStacker(
             bindTexture(program, "uAccumulator", 0, accumulatorTexture)
         }
         GLES31.glUniform2i(GLES31.glGetUniformLocation(program, "uInputSize"), width, height)
-        val transform = if (outputUpscaleEnabled) computeOutputResampleTransform() else computeRenderTransform()
+        val transform = transformOverride ?: if (outputUpscaleEnabled) computeOutputResampleTransform() else computeRenderTransform()
         GLES31.glUniform3f(
             GLES31.glGetUniformLocation(program, "uTransformX"),
             transform[0],
@@ -2593,6 +2622,77 @@ class GlesYuvStacker(
         checkFramebuffer(label)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         return ids[0]
+    }
+
+    /**
+     * Keep fusion at native resolution and render the existing Lanczos kernel into one
+     * reusable output tile. Compose rotation into the sampling transform, avoiding the
+     * second full-sized rotation texture and a full-sized CPU readback buffer.
+     */
+    private fun readTiledSabreOutput(): Bitmap? {
+        val bitmap = createBitmap(renderOutputWidth, renderOutputHeight, colorSpace = colorSpace)
+        var completed = false
+        try {
+            val tileWidth = outputTileWidth
+            val tileHeight = outputTileHeight
+            val tile = createBitmap(tileWidth, tileHeight, colorSpace = colorSpace).apply {
+                density = Bitmap.DENSITY_NONE
+            }
+            try {
+                val bytes = tileWidth.toLong() * tileHeight.toLong() * 4L
+                val buffer = LargeDirectBuffer.allocate(bytes, "YUV tiled output readback") ?: return null
+                try {
+                    val canvas = Canvas(bitmap)
+                    val paint = Paint().apply { isFilterBitmap = false }
+                    val baseTransform = computeOutputResampleTransform()
+                    for (top in 0 until renderOutputHeight step tileHeight) {
+                        for (left in 0 until renderOutputWidth step tileWidth) {
+                            val transform = YuvOutputTileTransform.forTile(
+                                baseTransform, normalizedRotation, gpuOutputWidth, gpuOutputHeight,
+                                left, top,
+                            )
+                            // Use a fixed-size tile even at image edges; Canvas clips the
+                            // extra pixels. Sampling always uses the global image grid.
+                            renderAccumulatorToTexture(
+                                currentAccumulatorTexture, outputTexture, false, "normalizeOutputTile",
+                                targetWidth = tileWidth, targetHeight = tileHeight,
+                                transformOverride = transform,
+                            )
+                            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, readbackFbo)
+                            GLES30.glFramebufferTexture2D(
+                                GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0,
+                                GLES30.GL_TEXTURE_2D, outputTexture, 0,
+                            )
+                            GLES30.glReadBuffer(GLES30.GL_COLOR_ATTACHMENT0)
+                            checkFramebuffer("readTiledSabreOutput")
+                            GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+                            GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
+                            buffer.position(0)
+                            timing.awaitReadback(::checkGlError)
+                            GLES30.glReadPixels(0, 0, tileWidth, tileHeight,
+                                GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buffer)
+                            checkGlError("readTiledSabreOutput pixels")
+                            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+                            buffer.position(0)
+                            tile.copyPixelsFromBuffer(buffer)
+                            canvas.drawBitmap(tile, left.toFloat(), top.toFloat(), paint)
+                            GlesGpuScheduler.yieldToUiRenderer()
+                        }
+                    }
+                    PLog.i(TAG, "YUV tiled output completed " +
+                        "${renderOutputWidth}x$renderOutputHeight tile=${tileWidth}x$tileHeight")
+                } finally {
+                    LargeDirectBuffer.free(buffer)
+                    GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+                }
+            } finally {
+                tile.recycle()
+            }
+            completed = true
+            return bitmap
+        } finally {
+            if (!completed) bitmap.recycle()
+        }
     }
 
     private fun readOutputBitmap(): Bitmap? {
@@ -3011,6 +3111,7 @@ class GlesYuvStacker(
 
     companion object {
         private const val TAG = "GlesYuvStacker"
+        private const val OUTPUT_TILE_EDGE = 1024
 
         private const val EGL_OPENGL_ES3_BIT_KHR = 0x00000040
         private const val HDR_BRACKET_FRAME_COUNT = 3
