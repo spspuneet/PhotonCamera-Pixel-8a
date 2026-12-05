@@ -7,13 +7,13 @@ plugins {
 
 android {
     namespace = "com.hinnka.mycamera"
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
         applicationId = "com.hinnka.mycamera"
         minSdk = 30
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 175
         versionName = "1.29.2.3"
 

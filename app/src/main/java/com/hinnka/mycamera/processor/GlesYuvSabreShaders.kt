@@ -387,6 +387,15 @@ internal object GlesYuvSabreShaders {
             }
             float acceptance = acceptanceAt(p);
             vec3 precisionMatrix = covarianceAt(source).rgb;
+            // The larger eigenvalue is the precision across an edge. Smooth
+            // regions retain the upstream filter; detail regions use a narrower
+            // luma kernel and preserve more of the unwarped reference sample.
+            float trace = precisionMatrix.x + precisionMatrix.y;
+            float separation = length(vec2(precisionMatrix.x - precisionMatrix.y,
+                                           2.0 * precisionMatrix.z));
+            float maxPrecision = 0.5 * (trace + separation);
+            float detail = smoothstep(2.0, 4.5, maxPrecision);
+            precisionMatrix *= mix(1.0, 1.5, detail);
             ivec2 anchor = ivec2(roundEven(source));
             float sum = 0.0;
             float sumWeight = 0.0;
@@ -399,7 +408,14 @@ internal object GlesYuvSabreShaders {
                     sumWeight += weight;
                 }
             }
-            oLumaAndWeight = vec2(sum / sumWeight, 1.0) * acceptance;
+            float reconstructed = sum / max(sumWeight, 1.0e-8);
+            if (uUseFrameWeight == 0) {
+                // Reference is already aligned: avoid unnecessary filtering
+                // of fine texture, without giving up flat-area denoising.
+                float reference = texelFetch(uCurrentY, anchor, 0).r;
+                reconstructed = mix(reconstructed, reference, detail);
+            }
+            oLumaAndWeight = vec2(reconstructed, 1.0) * acceptance;
         }
     """.trimIndent()
 
