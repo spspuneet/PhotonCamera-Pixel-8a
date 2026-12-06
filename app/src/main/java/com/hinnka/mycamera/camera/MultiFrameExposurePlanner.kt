@@ -22,6 +22,30 @@ internal data class MultiFrameLongExposurePlan(
 internal object MultiFrameExposurePlanner {
     private val LN_2 = ln(2.0)
 
+    /**
+     * Prefer lower gain only if the same exposure can be maintained within a modest
+     * motion budget: at most 1.5x the AE shutter, and never extend past 1/30 s.
+     * Null means preserve the metered exposure unchanged.
+     */
+    fun planLowerGain(
+        baseIso: Int,
+        baseExposureTimeNs: Long,
+        isoLower: Int,
+        isoUpper: Int,
+        exposureTimeLowerNs: Long,
+        exposureTimeUpperNs: Long,
+    ): Pair<Int, Long>? {
+        if (baseIso !in isoLower..isoUpper || baseExposureTimeNs !in exposureTimeLowerNs..exposureTimeUpperNs ||
+            isoLower <= 0 || exposureTimeLowerNs <= 0L || baseIso <= isoLower) return null
+        val limit = min(exposureTimeUpperNs, min(33_333_333L, (baseExposureTimeNs * 1.5).roundToLong()))
+        if (limit <= baseExposureTimeNs) return null
+        val product = baseIso.toDouble() * baseExposureTimeNs
+        val targetIso = kotlin.math.ceil(product / limit).toInt().coerceIn(isoLower, isoUpper)
+        if (targetIso >= baseIso) return null
+        val targetTime = (product / targetIso).roundToLong().coerceIn(baseExposureTimeNs, limit)
+        return targetIso to targetTime
+    }
+
     fun planLongExposure(
         baseIso: Int,
         baseExposureTimeNs: Long,

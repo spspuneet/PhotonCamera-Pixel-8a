@@ -2024,6 +2024,7 @@ object GalleryManager {
                 } else {
                     (exportPreferences?.useJpeg444Export ?: false) && !shouldPreferHeic
                 }
+                PLog.i(TAG, "Photo export policy: HEIC=$shouldPreferHeic JPEG444=$shouldPreferJpeg444 quality=$photoQuality override=$hasEncodingOverride native444=${Jpeg444ExportEncoder.isSupported}")
                 val exportDestination = resolvePhotoExportDestination(context)
                 val exportInputBitmap = bitmap
 

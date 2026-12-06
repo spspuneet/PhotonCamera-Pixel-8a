@@ -53,20 +53,9 @@ class MyCameraApplication : Application() {
             StartupTrace.measure("Application.first userPreferences load") {
                 userPreferencesRepository.userPreferences.first()
             }
-            userPreferencesRepository.userPreferences.map { it.phantomMode }.distinctUntilChanged()
-                .collect { phantomMode ->
-                    StartupTrace.mark("Application.phantomMode collected", "phantomMode=$phantomMode")
-                    if (phantomMode) {
-                        phantomService.start()
-                    } else {
-                        PhantomPipPreviewCoordinator.requestStop(this@MyCameraApplication)
-                        phantomService.stop()
-                    }
-                    if (DeviceUtil.canShowPhantom) {
-                        updateShortcuts(phantomMode)
-                    }
-                    updateWidgets(this@MyCameraApplication)
-                }
+            // Remove stale launcher shortcuts from older builds; no overlay collector.
+            getSystemService(android.content.pm.ShortcutManager::class.java)
+                ?.removeDynamicShortcuts(listOf("phantom_toggle"))
         }
         StartupTrace.mark("Application.onCreate end")
     }

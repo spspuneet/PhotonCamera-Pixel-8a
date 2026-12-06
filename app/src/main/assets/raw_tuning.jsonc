@@ -6,7 +6,7 @@
     // Capture controls shared with the professional RAW settings.
     // Prefer the actual camera sensor noise metadata; upstream calibration remains the fallback.
     "raw_noise_profile_id": "system_camera2",
-    "hdr_plus_frame_count": 20,
+    "hdr_plus_frame_count": 10,
     "raw_max_noise_reduction": 1,
     "raw_max_chroma_noise_reduction": 1,
     "raw_max_sharpening": 1,

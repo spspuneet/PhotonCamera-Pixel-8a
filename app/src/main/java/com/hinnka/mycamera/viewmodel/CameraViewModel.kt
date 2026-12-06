@@ -6294,10 +6294,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun togglePhantomMode() {
-        val newMode = !userPreferencesRepository.current.phantomMode
-        viewModelScope.launch {
-            userPreferencesRepository.update { phantomMode = newMode }
-        }
+        // Phantom overlay is intentionally unavailable in the Pixel-focused fork.
     }
 
     fun setDefaultVirtualAperture(aperture: Float) {

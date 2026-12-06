@@ -6014,6 +6014,11 @@ class Camera2Controller(private val context: Context) {
             } else nrLevel
             val isBurst = !isVideo && currentState.requiresMultiFrameCaptureSequence
             val effectiveNrLevel = when {
+                isCapture && !isVideo && currentState.isJpgMaxEnabled &&
+                    cachedLensFacing == CameraCharacteristics.LENS_FACING_BACK &&
+                    selectedNrLevel != NoiseReductionLevel.OFF &&
+                    CaptureRequest.NOISE_REDUCTION_MODE_MINIMAL in availableNoiseReductionModes ->
+                    NoiseReductionLevel.MINIMAL
                 !isCapture && selectedNrLevel == NoiseReductionLevel.HIGH_QUALITY -> NoiseReductionLevel.FAST
                 isBurst && selectedNrLevel == NoiseReductionLevel.HIGH_QUALITY -> NoiseReductionLevel.FAST
                 else -> selectedNrLevel
@@ -9392,6 +9397,34 @@ class Camera2Controller(private val context: Context) {
                     preferManualExposureLock = isRawCapture &&
                         (useHdrPlusBracketExposurePlan || shot.ultraHighResolutionAttempt != null),
                 )
+                // Same-exposure RAW bursts may trade a modest amount of shutter time
+                // for lower sensor gain. Never alter manual, flash, bracketed, or cached-frame exposure.
+                if (isRawCapture && currentState.isRawMaxEnabled &&
+                    currentState.isAutoExposure && supportsManualSensorExposure &&
+                    !isRawZslTopUp && !useHdrPlusBracketExposurePlan && !useMultiFrameTorch &&
+                    !currentState.isLivePhotoEnabled && shot.ultraHighResolutionAttempt == null &&
+                    currentState.flashMode == CameraMetadata.FLASH_MODE_OFF &&
+                    !shouldApplyRawMinShutterLimit(currentState) &&
+                    cachedLensFacing == CameraCharacteristics.LENS_FACING_BACK) {
+                    val baseIso = baseExposureResult?.get(CaptureResult.SENSOR_SENSITIVITY)
+                    val baseTime = baseExposureResult?.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+                    if (baseIso != null && baseTime != null && baseIso > 0 && baseTime > 0L) {
+                        val isoRange = currentState.getIsoRange()
+                        val timeRange = currentState.getShutterSpeedRange()
+                        val plan = MultiFrameExposurePlanner.planLowerGain(
+                            baseIso, baseTime, isoRange.lower, isoRange.upper,
+                            timeRange.lower, timeRange.upper,
+                        )
+                        if (plan != null) {
+                            set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                            set(CaptureRequest.CONTROL_AE_LOCK, false)
+                            set(CaptureRequest.SENSOR_SENSITIVITY, plan.first)
+                            set(CaptureRequest.SENSOR_EXPOSURE_TIME, plan.second)
+                            applyPreservedPostRawBoostIfSupported(this, baseExposureResult)
+                            PLog.i(TAG, "RAW lower gain: ISO=$baseIso/$baseTime -> ISO=${plan.first}/${plan.second}")
+                        }
+                    }
+                }
                 if (isRawZslTopUp) {
                     val anchor = checkNotNull(baseExposureResult)
                     setZslDisabledIfSupported(this)

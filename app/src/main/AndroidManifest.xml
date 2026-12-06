@@ -219,25 +219,6 @@
                 android:authorities="${applicationId}.mgc.raw"
                 android:exported="true" />
 
-        <activity
-                android:name=".phantom.PhantomShortcutActivity"
-                android:exported="true"
-                android:taskAffinity="${applicationId}.phantom"
-                android:label="@string/ghost_mode"
-                android:theme="@android:style/Theme.NoDisplay" />
-
-        <receiver
-                android:name=".phantom.PhantomWidgetProvider"
-                android:exported="true"
-                android:label="@string/app_name">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                    android:name="android.appwidget.provider"
-                    android:resource="@xml/phantom_widget_info" />
-        </receiver>
-
         <service
                 android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
                 android:enabled="false"

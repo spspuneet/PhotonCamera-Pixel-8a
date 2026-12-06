@@ -155,7 +155,10 @@ class UserPreferences internal constructor(
     var rawPreviewStream by enum("raw_preview_stream", RawPreviewStream.deviceDefault)
     var videoCodec by enum("video_codec", com.hinnka.mycamera.video.VideoCodec.H264)
     var ultraHdrGainMapEnabled by bool("auto_enable_hdr_for_hdr_capture", false)
-    var phantomMode by bool("phantom_mode", false)
+    // Keep the persisted key compatible, but disable the screen-overlay feature in this fork.
+    var phantomMode: Boolean by stored({ _ -> false }) { p, _ ->
+        p[booleanPreferencesKey("phantom_mode")] = false
+    }
     var widgetTheme by enum("widget_theme", WidgetTheme.FOLLOW_SYSTEM)
     var referencePhotoUrl by nullableString("reference_photo_url")
     var rawSpectralFilmStock by nullableString("raw_spectral_film_stock")
@@ -195,7 +198,9 @@ class UserPreferences internal constructor(
     var videoLensLockEnabled by bool("video_lens_lock_enabled", false)
     var videoWhiteBalanceLockEnabled by bool("video_white_balance_lock_enabled", false)
     var phantomButtonHidden by bool("phantom_button_hidden", false)
-    var launchCameraOnPhantomMode by bool("launch_camera_on_phantom_mode", false)
+    var launchCameraOnPhantomMode: Boolean by stored({ _ -> false }) { p, _ ->
+        p[booleanPreferencesKey("launch_camera_on_phantom_mode")] = false
+    }
     var phantomPipPreview by bool("phantom_pip_preview", false)
     var mirrorFrontCamera by bool("mirror_front_camera", true)
     var saveLocation by bool("save_location", false)
@@ -420,6 +425,11 @@ class UserPreferences internal constructor(
     // 拍摄模式：RAW / JPG MAX / RAW MAX（含旧版本 key 推导）
     private val storedUseRaw: Boolean by derived { p -> p[K.USE_RAW] ?: false }
     private val hasCurrentMaxPreferences: Boolean by derived { p -> p.contains(K.USE_JPG_MAX) || p.contains(K.USE_RAW_MAX) }
+    private val freshPixelRawMode: Boolean by derived { p ->
+        android.os.Build.DEVICE == "akita" && !p.contains(K.USE_RAW) &&
+            !hasCurrentMaxPreferences && !p.contains(K.LEGACY_USE_MULTI_FRAME) &&
+            !p.contains(K.LEGACY_USE_SUPER_RESOLUTION) && !p.contains(K.LEGACY_USE_HDR_COMPOSITION)
+    }
     private val legacyMultiFrameEnabled: Boolean by derived { p ->
         p[K.LEGACY_USE_MULTI_FRAME] == true || p[K.LEGACY_USE_SUPER_RESOLUTION] == true
     }
@@ -433,14 +443,14 @@ class UserPreferences internal constructor(
             val freshPhotoMode = !p.contains(K.LEGACY_USE_MULTI_FRAME) &&
                 !p.contains(K.LEGACY_USE_SUPER_RESOLUTION) &&
                 !p.contains(K.LEGACY_USE_HDR_COMPOSITION)
-            !storedUseRaw && (legacyMultiFrameEnabled ||
+            !freshPixelRawMode && !storedUseRaw && (legacyMultiFrameEnabled ||
                 p[K.LEGACY_USE_HDR_COMPOSITION] == true || freshPhotoMode)
         }
     }) { p, v -> p[K.USE_JPG_MAX] = v }
     /** HDR+：RAW 多帧融合。 */
     var useRawMax: Boolean by stored({ p ->
         val requested = if (hasCurrentMaxPreferences) p[K.USE_RAW_MAX] ?: false else storedUseRaw && legacyMultiFrameEnabled
-        requested || storedUseRaw
+        requested || storedUseRaw || freshPixelRawMode
     }) { p, v -> p[K.USE_RAW_MAX] = v }
     /** 实际是否走 YUV 多帧：JPGmax 已启用，且不是 RAW、多重曝光。 */
     val effectiveUseJpgMax: Boolean
