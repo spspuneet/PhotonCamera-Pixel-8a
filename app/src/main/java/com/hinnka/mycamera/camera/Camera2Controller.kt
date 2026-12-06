@@ -8608,28 +8608,34 @@ class Camera2Controller(private val context: Context) {
     internal fun capture(
         cameraId: String,
         rawTuningConfiguration: RawTuningConfiguration,
+        requestedRawOutputScale: Float? = null,
         onAccepted: ((Long) -> Unit)? = null,
     ) {
         val shutterElapsedNs = SystemClock.elapsedRealtimeNanos()
         val handler = cameraHandler
         if (handler != null && Looper.myLooper() != handler.looper) {
             handler.post {
-                captureAt(shutterElapsedNs, cameraId, rawTuningConfiguration, onAccepted)
+                captureAt(shutterElapsedNs, cameraId, rawTuningConfiguration, requestedRawOutputScale, onAccepted)
             }
             return
         }
-        captureAt(shutterElapsedNs, cameraId, rawTuningConfiguration, onAccepted)
+        captureAt(shutterElapsedNs, cameraId, rawTuningConfiguration, requestedRawOutputScale, onAccepted)
     }
 
     private fun captureAt(
         shutterElapsedNs: Long,
         cameraId: String,
         rawTuningConfiguration: RawTuningConfiguration,
+        requestedRawOutputScale: Float?,
         onAccepted: ((Long) -> Unit)?,
     ) {
         val currentState = _state.value
         if (currentState.currentCameraId != cameraId) return
-        val state = currentState.withRawTuningFrameCounts(rawTuningConfiguration)
+        val tunedState = currentState.withRawTuningFrameCounts(rawTuningConfiguration)
+        val state = if (tunedState.isProfessionalMode && !tunedState.ultraHighResolutionEnabled &&
+            !tunedState.useMultipleExposure && requestedRawOutputScale != null) {
+            tunedState.copy(multiFrameOutputScale = MultiFrameConfig.normalizeOutputScale(requestedRawOutputScale))
+        } else tunedState
         if (state.captureMode != CaptureMode.PHOTO) return
         if (state.ultraHighResolutionEnabled != (ultraHighResolutionAttempt != null)) return
         ultraHighResolutionAttempt?.let { attempt ->
@@ -8661,6 +8667,14 @@ class Camera2Controller(private val context: Context) {
             cachedLivePhotoStart?.let(livePhotoRecorder::cancelCapture)
             return
         }
+        PLog.i(TAG, "Capture settings: id=${shot.id} camera=${state.currentCameraId} " +
+            "sensorGroup=${state.getCurrentCameraInfo()?.sensorSizeGroup?.key} " +
+            "commonFrames=${state.hdrPlusFrameCount} " +
+            "cameraOverride=${state.hdrPlusFrameCountsByCameraId[state.currentCameraId]} " +
+            "sensorOverride=${state.getCurrentCameraInfo()?.sensorSizeGroup?.key?.let(state.hdrPlusFrameCountsByCameraId::get)} " +
+            "effectiveFrames=${state.activeMultiFrameCount} requestedScale=$requestedRawOutputScale " +
+            "controllerBefore=${currentState.multiFrameOutputScale} shotScale=${state.multiFrameOutputScale} " +
+            "scene=${state.photoSceneMode} ultra=${state.ultraHighResolutionEnabled}")
         activePhotoCapture = shot
         livePhotoVideoStartTimestampUs = cachedLivePhotoStart
         _state.update { it.copy(isCapturing = true, photoCaptureProgress = null) }

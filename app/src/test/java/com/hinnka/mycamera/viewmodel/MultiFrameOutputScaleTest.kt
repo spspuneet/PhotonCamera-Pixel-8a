@@ -1,10 +1,26 @@
 package com.hinnka.mycamera.viewmodel
 
+import com.hinnka.mycamera.camera.PhotoSceneMode
+import com.hinnka.mycamera.processor.MgcSpatialOutputMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class MultiFrameOutputScaleTest {
+    @Test
+    fun regularRawRgbPreservesRequestedOutputScale() {
+        assertEquals(2f, resolveRawStackOutputScale(2f, PhotoSceneMode.PHOTO, false, MgcSpatialOutputMode.RGB), 0f)
+        assertEquals(1.5f, resolveRawStackOutputScale(1.5f, PhotoSceneMode.PHOTO, false, MgcSpatialOutputMode.RGB), 0f)
+    }
+
+    @Test
+    fun specialRawModesKeepNativeOutputUntilValidated() {
+        assertEquals(1f, resolveRawStackOutputScale(2f, PhotoSceneMode.PORTRAIT, false, MgcSpatialOutputMode.RGB), 0f)
+        assertEquals(1f, resolveRawStackOutputScale(2f, PhotoSceneMode.NIGHT, false, MgcSpatialOutputMode.RGB), 0f)
+        assertEquals(1f, resolveRawStackOutputScale(2f, PhotoSceneMode.PHOTO, true, MgcSpatialOutputMode.RGB), 0f)
+        assertEquals(1f, resolveRawStackOutputScale(2f, PhotoSceneMode.PHOTO, false, MgcSpatialOutputMode.BAYER), 0f)
+    }
+
     @Test
     fun disabledModesResolveToNull() {
         assertNull(resolveMultiFrameOutputScale(useJpgMax = false, useRawMax = false, rawMaxOutputScale = 1.5f))

@@ -6,7 +6,8 @@
     // Capture controls shared with the professional RAW settings.
     // Prefer the actual camera sensor noise metadata; upstream calibration remains the fallback.
     "raw_noise_profile_id": "system_camera2",
-    "hdr_plus_frame_count": 10,
+    // Manual RAW default; explicit saved common/lens settings remain authoritative.
+    "hdr_plus_frame_count": 20,
     // Pixel detail trial: reduce post-fusion luma NR, preserve chroma NR and sharpening.
     // Explicit user/lens overrides still take precedence.
     "raw_max_noise_reduction": 0.8,

@@ -169,6 +169,8 @@ private data class CaptureSettingsSnapshot(
     @Volatile var processingFinished: Boolean = false,
     @Volatile var savedPhotoId: String? = null,
 ) {
+    // Freeze persisted resolution independently of mutable controller state.
+    val requestedRawOutputScale = preferences.rawOutputUpscaleMode.resolveOutputScale(preferences.rawMaxOutputScale)
     val rawTuningSettings = preferences.rawTuningConfiguration.settingsForLens(cameraId, sensorSizeGroup)
     val rawTuningImaging by lazy { preferences.rawTuningConfiguration.imagingForLens(cameraId, sensorSizeGroup) }
 
@@ -527,6 +529,18 @@ private data class ActivePresetMatchState(
 )
 
 private data class SettingValue<T>(val value: T)
+
+internal fun resolveRawStackOutputScale(
+    requestedScale: Float,
+    sceneMode: PhotoSceneMode,
+    isUltraHighResolutionRaw: Boolean,
+    outputMode: MgcSpatialOutputMode,
+): Float = if (sceneMode == PhotoSceneMode.PHOTO && !isUltraHighResolutionRaw &&
+    outputMode == MgcSpatialOutputMode.RGB) {
+    MultiFrameConfig.normalizeOutputScale(requestedScale)
+} else {
+    MultiFrameConfig.MIN_OUTPUT_SCALE
+}
 
 internal fun resolveMultiFrameOutputScale(
     useJpgMax: Boolean,
@@ -3155,7 +3169,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun submitPhotoCapture() {
         val settings = snapshotCaptureSettings()
-        cameraController.capture(settings.cameraId, settings.preferences.rawTuningConfiguration) { id ->
+        cameraController.capture(
+            settings.cameraId,
+            settings.preferences.rawTuningConfiguration,
+            requestedRawOutputScale = settings.requestedRawOutputScale,
+        ) { id ->
             settings.captureId = id
             pendingCaptureSettings[id] = settings
             capturePhotoThumbnails(settings)
@@ -5714,25 +5732,40 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 MgcMergeMethod.SPATIAL_BAYER
             }
             val superResScale = when {
+                isRawStack -> resolveRawStackOutputScale(
+                    settings.requestedRawOutputScale,
+                    settings.state.photoSceneMode,
+                    captureInfo.isUltraHighResolutionRaw,
+                    rawSpatialOutputMode,
+                )
                 settings.state.photoSceneMode != PhotoSceneMode.PHOTO -> 1f
                 captureInfo.isUltraHighResolutionRaw -> 1f
-                isRawStack && settings.preferences.useRawMax && rawSpatialOutputMode == MgcSpatialOutputMode.RGB ->
-                    settings.state.multiFrameOutputScale
-                    ?.let(MultiFrameConfig::normalizeOutputScale)
-                    ?: MultiFrameConfig.MIN_OUTPUT_SCALE
-                isRawStack -> 1f
                 else -> MultiFrameConfig.normalizeOutputScale(
                     userPrefs?.jpgMultiFrameDenoiseOutputScale
                         ?: MultiFrameConfig.DEFAULT_SUPER_RESOLUTION_SCALE
                 )
             }
             val useSuperRes = superResScale > MultiFrameConfig.MIN_OUTPUT_SCALE
+            val effectiveStackUpscaleMode = if (isRawStack && !useSuperRes) {
+                RawOutputUpscaleMode.DEFAULT
+            } else {
+                settings.preferences.rawOutputUpscaleMode
+            }
+            if (isRawStack && settings.requestedRawOutputScale > 1f && !useSuperRes) {
+                PLog.w(TAG, "RAW output scale intentionally limited: scene=${settings.state.photoSceneMode} " +
+                    "ultra=${captureInfo.isUltraHighResolutionRaw} layout=$rawSpatialOutputMode")
+            }
             if (isRawStack) {
                 PLog.i(
                     TAG,
                     "RAWmax mergeMode=${rawMaxMode.name} output layout=${rawSpatialOutputMode.name} " +
                         "outputScale=$superResScale " +
-                        "superResolution=$useSuperRes",
+                        "superResolution=$useSuperRes requestedScale=${settings.requestedRawOutputScale} " +
+                        "controllerScale=${settings.state.multiFrameOutputScale} " +
+                        "scene=${settings.state.photoSceneMode} ultra=${captureInfo.isUltraHighResolutionRaw} " +
+                        "upscaler=${settings.preferences.rawOutputUpscaleMode} " +
+                        "scopeFrames=${settings.rawTuningSettings.hdrPlusFrameCount} " +
+                        "plannedFrames=${settings.state.activeMultiFrameCount} admittedFrames=${frames.size}",
                 )
             }
 
@@ -5798,7 +5831,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 rawBlackBorderCrop = settings.blackBorderCrop,
                 rawRenderingEngine = resolveCaptureRawRenderingEngine(userPrefs),
                 rawToneMappingParameters = rawToneMappingParameters,
-                rawOutputUpscaleMode = userPrefs?.rawOutputUpscaleMode ?: RawOutputUpscaleMode.DEFAULT,
+                rawOutputUpscaleMode = effectiveStackUpscaleMode,
                 spectralFilmStock = spectralFilmSettings.stock,
                 spectralFilmPrint = spectralFilmSettings.print,
                 spectralFilmParameters = spectralFilmSettings.tuning.encodeParameters(),

@@ -34,6 +34,8 @@ object PLog {
         return m.startsWith("Burst metrics ") ||
             m.startsWith("RAW ZSL capture:") ||
             m.startsWith("Capture reserved:") ||
+            m.startsWith("Capture settings:") ||
+            m.startsWith("RAW fusion result:") ||
             m.startsWith("RAW burst plan:") ||
             m.startsWith("RAWmax mergeMode=") ||
             m.startsWith("MGC GLES RAW sharpness measurements") ||

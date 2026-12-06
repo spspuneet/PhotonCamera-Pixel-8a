@@ -4336,6 +4336,8 @@ object GalleryManager {
 
             val finalStackResult = rawStackResult ?: return@withContext
             DngCaptureDiagnostics.put("merge.mergedFrameCount", finalStackResult.mergedFrameCount)
+            PLog.i(TAG, "RAW fusion result: inputFrames=${images.size} mergedFrames=${finalStackResult.mergedFrameCount} " +
+                "native=${finalStackResult.width}x${finalStackResult.height} displayScale=$rawStackOutputScale")
             DngCaptureDiagnostics.put("merge.outputSize", "${finalStackResult.width}x${finalStackResult.height}")
             DngCaptureDiagnostics.put("merge.tuningSnr", finalStackResult.mgcDenoiseTuningSnr)
             DngCaptureDiagnostics.put("sharpen.referenceSnr", finalStackResult.mgcSharpenTuningSnr)
@@ -4854,7 +4856,10 @@ object GalleryManager {
                 ),
             )
             saveMetadata(context, photoId, updatedMetadata)
-            PLog.i(TAG, "RAW output schedule stage=SDR_JPEG_PUBLISHED photo=$photoId")
+            PLog.i(TAG, "RAW output schedule stage=SDR_JPEG_PUBLISHED photo=$photoId " +
+                "size=${bitmap.width}x${bitmap.height} " +
+                "storedScale=${RawOutputScaling.read(updatedMetadata.customProperties)} " +
+                "requestedScale=$superResolutionScale")
             markProcessingPhotoDisplayReady(
                 photoId, photoFile, updatedMetadata, isRawSource = true,
                 rawHdrSidecar = hdrSidecarTexture, rawHdrOriginalGeneration = hdrSidecarGeneration,
