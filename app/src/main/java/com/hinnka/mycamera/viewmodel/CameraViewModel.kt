@@ -1545,13 +1545,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         .map {
             MultiFrameConfig.normalizeOutputScale(
                 outputScale = it.rawMaxOutputScale,
-                fallback = MultiFrameConfig.DEFAULT_SUPER_RESOLUTION_SCALE,
+                fallback = MultiFrameConfig.PIXEL_RAW_DEFAULT_OUTPUT_SCALE,
             )
         }
         .stateIn(
             viewModelScope,
             SharingStarted.Eagerly,
-            MultiFrameConfig.DEFAULT_SUPER_RESOLUTION_SCALE,
+            MultiFrameConfig.PIXEL_RAW_DEFAULT_OUTPUT_SCALE,
         )
 
     val rawLut: StateFlow<String> = userPreferencesRepository.userPreferences
@@ -4579,20 +4579,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setRawMaxOutputScale(scale: Float) {
-        viewModelScope.launch {
-            val prefs = userPreferencesRepository.userPreferences.first()
-            val normalizedScale = prefs.rawOutputUpscaleMode.resolveOutputScale(scale)
-            userPreferencesRepository.update { rawMaxOutputScale = normalizedScale }
-            cameraController.setMultiFrameOutputScale(
-                resolveMultiFrameOutputScale(
-                    useJpgMax = prefs.useJpgMax && !prefs.useRaw &&
-                        !prefs.useMultipleExposure,
-                    useRawMax = prefs.useRawMax && prefs.useRaw &&
-                        !prefs.useMultipleExposure,
-                    rawMaxOutputScale = normalizedScale,
-                    jpgMultiFrameDenoiseOutputScale = prefs.jpgMultiFrameDenoiseOutputScale,
-                )
-            )
+        // Store the actual selected value, not a remembered slider callback or stale controller state.
+        // The existing preference observer synchronizes the camera after the transaction.
+        userPreferencesRepository.updateAsync {
+            val normalized = rawOutputUpscaleMode.resolveOutputScale(scale)
+            rawMaxOutputScale = normalized
+            PLog.i(TAG, "RAW resolution preference: selected=$scale stored=$rawMaxOutputScale upscaler=$rawOutputUpscaleMode")
         }
     }
 

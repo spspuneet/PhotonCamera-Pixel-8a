@@ -45,3 +45,9 @@ Goal: automatically select up to 50 useful frames per shot, with zero-shutter-la
 - Record predicted/residual motion, shutter, ISO, frame duration, expected/actual frame count, exposure sum, motion rejection, reconstruction scale and reason codes. Auto behavior remains a roadmap item, not implemented in build 14.
 
 Research anchors: Google HDR+ (https://research.google/blog/hdr-low-light-and-high-dynamic-range-photography-in-the-google-camera-app/), Night Sight motion metering (https://research.google/blog/night-sight-seeing-in-the-dark-on-pixel-phones/), HDR+ with Bracketing (https://research.google/blog/hdr-with-bracketing-on-pixel-phones/), Handheld Multi-Frame Super-Resolution (https://research.google/pubs/handheld-multi-frame-super-resolution/).
+
+
+## Build 15 — RAW resolution preference baseline
+- Build 14 on-device logs: two regular SABRE shots collected and merged all 20 frames, but the persisted requested scale, controller scale and render scale were all 1.0. Thus the source of the observed 16 MP output is upstream of rendering; exact cause of the old setting mismatch is not established.
+- Make the RAW output control explicit (1x, 1.25x, 1.5x, 1.75x, 2x; preserve other already saved magnifications), distinct from JPG mode. Persist selections directly and log transaction values. Migrate absent/1x old RAW preference to the 2x test baseline; subsequent explicit 1x selection is respected. Keep native fusion, 20 frames, Lanczos/RAISR choices and scene restrictions unchanged.
+- On device validate 2x JPEG dimensions, then select 1x and 2x, restart and check persistence. Watch peak memory and export time. This does not implement true multi-frame super-resolution.

@@ -856,9 +856,6 @@ fun SettingsScreen(
     var mlAeMaxHdrRatioUi by remember(mlAeMaxHdrRatio) {
         mutableStateOf(mlAeMaxHdrRatio)
     }
-    var rawMaxOutputScaleUi by remember(rawMaxOutputScale) {
-        mutableStateOf(MultiFrameConfig.normalizeOutputScale(rawMaxOutputScale))
-    }
 
     val ghostLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
@@ -2409,7 +2406,9 @@ fun SettingsScreen(
 
                         val valueFormat = stringResource(R.string.settings_raw_max_output_scale_value)
                         val raisrUpscaleActive = rawOutputUpscaleMode.isMgcRaisr
-                        SliderSettingItem(
+                        val rawScaleChoices = if (raisrUpscaleActive) listOf(2f) else
+                            (listOf(1f, 1.25f, 1.5f, 1.75f, 2f) + rawMaxOutputScale).distinct().sorted()
+                        QualityLevelSetting(
                             title = stringResource(R.string.settings_raw_max_output_scale),
                             description = stringResource(
                                 if (raisrUpscaleActive) {
@@ -2418,20 +2417,9 @@ fun SettingsScreen(
                                     R.string.settings_raw_max_output_scale_description
                                 }
                             ),
-                            value = rawMaxOutputScaleUi,
-                            valueRange = MultiFrameConfig.MIN_OUTPUT_SCALE..MultiFrameConfig.MAX_OUTPUT_SCALE,
-                            resetValue = MultiFrameConfig.DEFAULT_SUPER_RESOLUTION_SCALE,
-                            onResetValue = { scale ->
-                                rawMaxOutputScaleUi = scale
-                                viewModel.setRawMaxOutputScale(scale)
-                            },
-                            onValueChange = {
-                                rawMaxOutputScaleUi = MultiFrameConfig.normalizeOutputScale(it)
-                            },
-                            onValueChangeFinished = {
-                                viewModel.setRawMaxOutputScale(rawMaxOutputScaleUi)
-                            },
-                            valueTextFormatter = { scale -> String.format(valueFormat, scale) },
+                            levels = rawScaleChoices.map { it to String.format(valueFormat, it) },
+                            currentLevel = rawMaxOutputScale,
+                            onLevelSelected = viewModel::setRawMaxOutputScale,
                             enabled = !raisrUpscaleActive,
                         )
 

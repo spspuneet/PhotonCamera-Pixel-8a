@@ -23,6 +23,7 @@ object MultiFrameConfig {
     const val MIN_OUTPUT_SCALE = 1f
     const val MAX_OUTPUT_SCALE = 2f
     const val DEFAULT_SUPER_RESOLUTION_SCALE = 1f
+    const val PIXEL_RAW_DEFAULT_OUTPUT_SCALE = 2f
     const val SHORT_FRAME_COUNT = 1
     const val SHORT_FRAME_EXPOSURE_DIVISOR = 3.0
     val DEFAULT_SHORT_FRAME_EXPOSURE_EV = (-ln(SHORT_FRAME_EXPOSURE_DIVISOR) / ln(2.0)).toFloat()
@@ -77,6 +78,16 @@ object MultiFrameConfig {
         } else {
             normalizedFallback
         }
+    }
+
+    // Build 14 device logs showed the old preference resolving to 1x despite the requested 2x.
+    // Preserve old >1x choices; reset absent/1x legacy values once for the Pixel test baseline.
+    // An explicit new choice of 1x remains valid.
+    fun resolvePixelRawOutputScale(explicit: Float?, previous: Float?): Float {
+        if (explicit != null) return normalizeOutputScale(explicit, PIXEL_RAW_DEFAULT_OUTPUT_SCALE)
+        return previous?.takeIf { it.isFinite() && it > MIN_OUTPUT_SCALE }
+            ?.let { normalizeOutputScale(it, PIXEL_RAW_DEFAULT_OUTPUT_SCALE) }
+            ?: PIXEL_RAW_DEFAULT_OUTPUT_SCALE
     }
 
     fun scaledRawOutputDimension(size: Int, outputScale: Float): Int {

@@ -526,16 +526,24 @@ class UserPreferences internal constructor(
         RawOutputUpscaleMode.fromName(p[K.RAW_OUTPUT_UPSCALE_MODE])
     }) { p, v ->
         p[K.RAW_OUTPUT_UPSCALE_MODE] = v.name
-        v.pinnedOutputScale?.let { p[K.RAW_MAX_OUTPUT_SCALE] = it }
+        v.pinnedOutputScale?.let {
+            p[K.RAW_MAX_OUTPUT_SCALE_PIXEL_V2] = it
+            p[K.RAW_MAX_OUTPUT_SCALE] = it
+        }
     }
     /** RAWmax 输出倍率。 */
     var rawMaxOutputScale: Float by stored({ p ->
         rawOutputUpscaleMode.resolveOutputScale(
-            (p[K.RAW_MAX_OUTPUT_SCALE] ?: p[K.LEGACY_RAW_SUPER_RESOLUTION_SCALE])?.let {
-                MultiFrameConfig.normalizeOutputScale(outputScale = it, fallback = MultiFrameConfig.DEFAULT_SUPER_RESOLUTION_SCALE)
-            } ?: MultiFrameConfig.DEFAULT_SUPER_RESOLUTION_SCALE
+            MultiFrameConfig.resolvePixelRawOutputScale(
+                explicit = p[K.RAW_MAX_OUTPUT_SCALE_PIXEL_V2],
+                previous = p[K.RAW_MAX_OUTPUT_SCALE] ?: p[K.LEGACY_RAW_SUPER_RESOLUTION_SCALE],
+            )
         )
-    }) { p, v -> p[K.RAW_MAX_OUTPUT_SCALE] = rawOutputUpscaleMode.resolveOutputScale(v) }
+    }) { p, v ->
+        val scale = rawOutputUpscaleMode.resolveOutputScale(v)
+        p[K.RAW_MAX_OUTPUT_SCALE_PIXEL_V2] = scale
+        p[K.RAW_MAX_OUTPUT_SCALE] = scale
+    }
     /** RAW 色彩标定矩阵来源。 */
     var rawColorCalibrationMode: RawColorCalibrationMode by stored({ p ->
         RawColorCalibrationMode.fromName(p[K.RAW_COLOR_CALIBRATION_MODE])
@@ -1011,6 +1019,8 @@ internal object PreferenceKeys {
     val ML_AE_MAX_HDR_RATIO = floatPreferencesKey("ml_ae_max_hdr_ratio")
     val LEGACY_USE_SUPER_RESOLUTION = booleanPreferencesKey("use_super_resolution")
     val RAW_MAX_OUTPUT_SCALE = floatPreferencesKey("raw_max_output_scale")
+    // Pixel fork migration: an explicit choice made in build 15+ always wins.
+    val RAW_MAX_OUTPUT_SCALE_PIXEL_V2 = floatPreferencesKey("raw_max_output_scale_pixel_v2")
     val RAW_OUTPUT_UPSCALE_MODE = stringPreferencesKey("raw_output_upscale_mode")
     val RAW_COLOR_CALIBRATION_MODE = stringPreferencesKey("raw_color_calibration_mode")
     val LEGACY_RAW_SUPER_RESOLUTION_SCALE = floatPreferencesKey("raw_super_resolution_scale")

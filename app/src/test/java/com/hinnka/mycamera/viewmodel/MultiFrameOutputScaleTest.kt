@@ -1,12 +1,22 @@
 package com.hinnka.mycamera.viewmodel
 
 import com.hinnka.mycamera.camera.PhotoSceneMode
+import com.hinnka.mycamera.camera.MultiFrameConfig
 import com.hinnka.mycamera.processor.MgcSpatialOutputMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class MultiFrameOutputScaleTest {
+    @Test
+    fun pixelRawScaleMigrationKeepsExplicitChoices() {
+        assertEquals(2f, MultiFrameConfig.resolvePixelRawOutputScale(null, null), 0f)
+        assertEquals(2f, MultiFrameConfig.resolvePixelRawOutputScale(null, 1f), 0f)
+        assertEquals(1.5f, MultiFrameConfig.resolvePixelRawOutputScale(null, 1.5f), 0f)
+        assertEquals(1f, MultiFrameConfig.resolvePixelRawOutputScale(1f, 2f), 0f)
+        assertEquals(2f, MultiFrameConfig.resolvePixelRawOutputScale(2f, 1f), 0f)
+    }
+
     @Test
     fun regularRawRgbPreservesRequestedOutputScale() {
         assertEquals(2f, resolveRawStackOutputScale(2f, PhotoSceneMode.PHOTO, false, MgcSpatialOutputMode.RGB), 0f)
