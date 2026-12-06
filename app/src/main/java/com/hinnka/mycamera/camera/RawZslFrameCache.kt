@@ -32,24 +32,19 @@ internal class RawZslFrameCache {
         get() = frames.minOfOrNull(Retained::expiresElapsedNs)
 
     /** Takes ownership of [frame] whether retained or rejected. */
-    fun offer(frame: Frame, frameLimit: Int, retentionAgeNs: Long): Boolean {
+    fun offer(frame: Frame, frameLimit: Int, retentionAgeNs: Long, byteLimit: Long): Boolean {
         var retained = false
         try {
-            require(frameLimit > 0 && retentionAgeNs > 0L)
+            require(frameLimit > 0 && retentionAgeNs > 0L && byteLimit > 0L)
             expire(frame.arrivedElapsedNs)
             val bytes = frame.bufferBytes
             if (frame.timestampNs <= 0L || frame.arrivedElapsedNs < 0L || bytes <= 0L ||
                 frames.peekLast()?.let { frame.timestampNs <= it.frame.timestampNs } == true
             ) return false
-            // The camera can align individual buffers differently. Budget each slot for the
-            // largest buffer in this group so the requested frame count still fits.
-            val bytesPerFrame = maxOf(bytes, frames.maxOfOrNull { it.frame.bufferBytes } ?: 0L)
-            val budgetBytes = if (bytesPerFrame > Long.MAX_VALUE / frameLimit) {
-                Long.MAX_VALUE
-            } else {
-                bytesPerFrame * frameLimit
-            }
-            while (frames.size >= frameLimit || retainedBytes > budgetBytes - bytes) {
+            // Independent memory limit: the cache may contain fewer than the requested burst.
+            // A missing frame can be acquired after shutter using the existing top-up path.
+            if (bytes > byteLimit) return false
+            while (frames.size >= frameLimit || retainedBytes > byteLimit - bytes) {
                 evictOldest()
             }
             val expires = frame.arrivedElapsedNs.coerceAtMost(Long.MAX_VALUE - retentionAgeNs) + retentionAgeNs

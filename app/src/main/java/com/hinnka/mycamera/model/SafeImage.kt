@@ -45,6 +45,16 @@ class SafeImage private constructor(private val shared: SharedImage) : AutoClose
     val timestamp: Long
         get() = image.timestamp
 
+    /**
+     * Upload-only representation. Packed RAW is expanded into caller-owned reusable storage
+     * instead of attaching a full uint16 copy to each frame during reference selection.
+     * The caller must consume this plane synchronously before reusing the scratch buffer.
+     */
+    internal fun rawPlaneForUpload(scratch: (Long) -> ByteBuffer): Plane = synchronized(shared) {
+        check(!closed) { "Image is already closed" }
+        shared.rawPlaneForUpload(scratch)
+    }
+
     /** Returns another lease on the same pixels. Each owner closes its own lease. */
     internal fun retain(): SafeImage = synchronized(shared) {
         check(!closed) { "Image is already closed" }
@@ -91,6 +101,28 @@ class SafeImage private constructor(private val shared: SharedImage) : AutoClose
         private var processingPlanes: Array<Plane>? = null
         private var rawLayoutInspected = false
         private var rawByteCount: Long? = null
+
+        fun rawPlaneForUpload(scratch: (Long) -> ByteBuffer): Plane {
+            require(packedRaw || sourceFormat == ImageFormat.RAW_SENSOR)
+            processingPlanes?.let { return it.single() }
+            if (!packedRaw) return processingPlanes().single()
+            validateBufferLayout()
+            val src = image.planes.single()
+            val w = image.width
+            val h = image.height
+            val bytes = w.toLong() * h * 2L
+            val dst = scratch(bytes)
+            require(dst.isDirect && dst.capacity().toLong() >= bytes)
+            dst.clear()
+            dst.limit(bytes.toInt())
+            RawPackedUnpacker.unpackInto(sourceFormat, src.buffer, w, h, src.rowStride, dst)
+            dst.position(0)
+            return object : Plane {
+                override val buffer: ByteBuffer get() = dst
+                override val rowStride: Int = w * 2
+                override val pixelStride: Int = 2
+            }
+        }
 
         fun processingPlanes(): Array<Plane> {
             processingPlanes?.let { return it }

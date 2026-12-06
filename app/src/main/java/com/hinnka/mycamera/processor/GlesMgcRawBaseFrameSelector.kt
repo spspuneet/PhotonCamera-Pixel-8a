@@ -10,6 +10,7 @@ import android.opengl.EGLSurface
 import android.opengl.GLES30
 import android.opengl.GLES31
 import com.hinnka.mycamera.utils.PLog
+import com.hinnka.mycamera.utils.LargeDirectBuffer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
@@ -63,6 +64,15 @@ internal class GlesMgcRawBaseFrameSelector(
     private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
     private var ownsEglContext = false
     private var maxShaderStorageBlockBytes = 0L
+    private var rawUploadScratch: ByteBuffer? = null
+
+    private fun obtainRawUploadScratch(bytes: Long): ByteBuffer {
+        rawUploadScratch?.takeIf { it.capacity().toLong() >= bytes }?.let { return it }
+        LargeDirectBuffer.free(rawUploadScratch)
+        rawUploadScratch = null
+        return checkNotNull(LargeDirectBuffer.allocate(bytes, "RAW selector reusable unpack scratch"))
+            .also { rawUploadScratch = it }
+    }
 
     fun select(frames: List<RawStackFrame>): GlesMgcRawBaseFrameSelection? {
         val normalIndices = frames.indices.filter { frames[it].role == RawBurstFrameRole.NORMAL }
@@ -105,6 +115,10 @@ internal class GlesMgcRawBaseFrameSelector(
             PLog.e(TAG, "MGC GLES RAW base-frame selection failed", error)
             null
         } finally {
+            // Client-memory glTexSubImage2D uploads consume the source before returning;
+            // no PBO is bound. Scratch does not need to survive the GPU fence.
+            LargeDirectBuffer.free(rawUploadScratch)
+            rawUploadScratch = null
             release()
         }
     }
@@ -407,7 +421,7 @@ internal class GlesMgcRawBaseFrameSelector(
             "$label source=${image.width}x${image.height} crop=$sourceBounds " +
                 "expected=${width}x$height"
         }
-        val plane = image.planes.firstOrNull() ?: error("$label has no RAW plane")
+        val plane = image.rawPlaneForUpload(::obtainRawUploadScratch)
         require(plane.pixelStride == RAW_BYTES_PER_PIXEL) {
             "$label pixelStride=${plane.pixelStride}, expected=$RAW_BYTES_PER_PIXEL"
         }

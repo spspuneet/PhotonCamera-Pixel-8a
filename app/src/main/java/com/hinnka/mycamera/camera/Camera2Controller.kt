@@ -143,6 +143,8 @@ class Camera2Controller(private val context: Context) {
         private const val MAX_PENDING_RAW_PREVIEW_IMAGES = 2
         private const val RAW_ZSL_FALLBACK_FRAME_DURATION_NS = 1_000_000_000L / 30
         private const val RAW_ZSL_MAX_HISTORY_NS = 1_000_000_000L
+        // Conservative preview-cache budget includes possible lazy RAW16 expansion.
+        private const val RAW_ZSL_BYTE_BUDGET = 384L * 1024 * 1024
         private const val RAW_PREVIEW_FIRST_IMAGE_TIMEOUT_MS = 3_000L
         private const val RAW_PREVIEW_FALLBACK_RETRY_MS = 250L
         private const val RAW_CAPTURE_OUTPUT_RETRY_MS = 250L
@@ -485,7 +487,11 @@ class Camera2Controller(private val context: Context) {
             !canUseRawZsl(state) || state.isCapturing ||
             openImagesCount.get() + reservedImageCount() + MAX_PENDING_RAW_PREVIEW_IMAGES >= imageReaderMaxImages
         ) return
-        val bufferBytes = image.rawBufferByteCount() ?: return
+        val cameraBufferBytes = image.rawBufferByteCount() ?: return
+        val bufferBytes = RawBurstMemoryBudget.retainedBytes(
+            cameraBufferBytes, image.width, image.height,
+            image.sourceFormat == ImageFormat.RAW10 || image.sourceFormat == ImageFormat.RAW12,
+        )
         val timestampSource = frame.characteristics.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
             ?: CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_UNKNOWN
         val requestedFrames = state.activeMultiFrameCount
@@ -506,6 +512,7 @@ class Camera2Controller(private val context: Context) {
             ),
             frameLimit = requestedFrames,
             retentionAgeNs = historyNs,
+            byteLimit = RAW_ZSL_BYTE_BUDGET,
         )
         scheduleRawZslExpiry()
     }
@@ -744,6 +751,7 @@ class Camera2Controller(private val context: Context) {
         val continuousBurst: Boolean = false,
         val cachedFrameCount: Int = 0,
         val captureTime: Long = System.currentTimeMillis(),
+        val reservedElapsedNs: Long = SystemClock.elapsedRealtimeNanos(),
         val exposureCompensationStep: Float,
         val ultraHighResolutionAttempt: UltraHighResolutionAttempt? = null,
     ) {
@@ -1109,6 +1117,12 @@ class Camera2Controller(private val context: Context) {
         }
         if (shot.continuousBurst) return
         val photo = CapturedPhoto(shot.id, shot.state, shot.frames.values.toList(), shot.rawZslAnchorTimestampNs)
+        val spanNs = (shot.frames.lastKey() - shot.frames.firstKey()).coerceAtLeast(0L)
+        val elapsedMs = (SystemClock.elapsedRealtimeNanos() - shot.reservedElapsedNs) / 1_000_000.0
+        val measuredFps = if (spanNs > 0 && shot.frames.size > 1) (shot.frames.size - 1) * 1e9 / spanNs else 0.0
+        PLog.i(TAG, "Burst metrics id=${shot.id} frames=${shot.frames.size} cached=${shot.cachedFrameCount} " +
+            "fresh=${shot.freshFrameCount} format=${shot.reader.imageFormat} collectionMs=$elapsedMs " +
+            "sensorSpanMs=${spanNs / 1e6} sensorSpanFps=$measuredFps")
         shot.frames.clear()
         val callback = onPhotoCaptureReady
         if (callback == null) {
