@@ -146,14 +146,9 @@ class GpuReferenceGainmapProducer : GainmapProducer {
     }
 
     private fun checkSidecarSize(width: Int, height: Int, sdrWidth: Int, sdrHeight: Int) {
-        // Existing gallery photos may carry the old half-resolution sidecar.
-        val factor = RawGainmapMath.downsampleForSize(sdrWidth, sdrHeight)
-        require(sdrWidth > 0 && sdrHeight > 0 &&
-            (width == downsampleDimension(sdrWidth, factor) &&
-                height == downsampleDimension(sdrHeight, factor) ||
-             width == downsampleDimension(sdrWidth, RAW_CONFIG.downsample) &&
-                height == downsampleDimension(sdrHeight, RAW_CONFIG.downsample))
-        ) { "RAW HDR sidecar size does not match its SDR base" }
+        require(RawGainmapMath.isValidSidecarSize(width, height, sdrWidth, sdrHeight)) {
+            "RAW HDR sidecar size does not match its SDR base"
+        }
     }
 
     /**

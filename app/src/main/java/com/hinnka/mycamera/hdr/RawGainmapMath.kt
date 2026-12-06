@@ -12,6 +12,16 @@ internal object RawGainmapMath {
     // must not quadruple gain-map storage and bandwidth unnecessarily.
     fun downsampleForSize(width: Int, height: Int): Int =
         if (width.toLong() * height > LARGE_IMAGE_PIXELS) 4 else DOWNSAMPLE
+
+    // New adaptive geometry and legacy half-resolution sidecars must both remain readable.
+    fun isValidSidecarSize(width: Int, height: Int, sdrWidth: Int, sdrHeight: Int): Boolean {
+        if (width <= 0 || height <= 0 || sdrWidth <= 0 || sdrHeight <= 0) return false
+        fun ceilDivide(value: Int, factor: Int) = value / factor + if (value % factor == 0) 0 else 1
+        fun matches(factor: Int) = width == ceilDivide(sdrWidth, factor) &&
+            height == ceilDivide(sdrHeight, factor)
+        return matches(downsampleForSize(sdrWidth, sdrHeight)) || matches(DOWNSAMPLE)
+    }
+
     const val MIN_GAIN_RATIO = 0.25f
     const val MAX_GAIN_RATIO = 4.0f
     const val OFFSET = 1e-4f

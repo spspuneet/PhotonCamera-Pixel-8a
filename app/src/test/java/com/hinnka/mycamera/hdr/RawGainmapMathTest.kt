@@ -5,6 +5,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RawGainmapMathTest {
+    @Test
+    fun sidecarGeometryAcceptsAdaptiveAndLegacySizesButRejectsMixedFactors() {
+        assertTrue(RawGainmapMath.isValidSidecarSize(1736, 2312, 6944, 9248))
+        assertTrue(RawGainmapMath.isValidSidecarSize(3472, 4624, 6944, 9248))
+        assertTrue(RawGainmapMath.isValidSidecarSize(2312, 1736, 4624, 3472))
+        assertTrue(RawGainmapMath.isValidSidecarSize(1737, 2313, 6945, 9249))
+        org.junit.Assert.assertFalse(RawGainmapMath.isValidSidecarSize(1736, 4624, 6944, 9248))
+        org.junit.Assert.assertFalse(RawGainmapMath.isValidSidecarSize(0, 0, 0, 0))
+    }
+
     @org.junit.Test
     fun largeOutputGainMapStaysBounded() {
         org.junit.Assert.assertEquals(2, RawGainmapMath.downsampleForSize(4624, 3472))

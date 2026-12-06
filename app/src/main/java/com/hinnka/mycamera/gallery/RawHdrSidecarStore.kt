@@ -6,6 +6,7 @@ import android.system.OsConstants
 import android.system.StructStat
 import android.util.Base64
 import com.hinnka.mycamera.hdr.RawHdrSidecarPixels
+import com.hinnka.mycamera.hdr.RawGainmapMath
 import com.hinnka.mycamera.raw.RawCaptureExposureCompensationMetadata
 import com.hinnka.mycamera.raw.RawDigitalZoomResampling
 import com.hinnka.mycamera.raw.RawMgcTuningSnr
@@ -86,7 +87,10 @@ internal object RawHdrSidecarStore {
         val original = originalFile.stamp() ?: return false
         if (expectedOriginalGeneration != null && original.generationKey() != expectedOriginalGeneration) return false
         val size = Geometry(pixels.width, pixels.height, pixels.sdrWidth, pixels.sdrHeight)
-        if (size.payloadBytes() != pixels.bytes.size) return false
+        if (size.payloadBytes() != pixels.bytes.size) {
+            PLog.w(TAG, "Rejecting RAW HDR sidecar geometry=${pixels.width}x${pixels.height} base=${pixels.sdrWidth}x${pixels.sdrHeight} bytes=${pixels.bytes.size}")
+            return false
+        }
         val sidecar = sidecarFile(originalFile)
         var tempFile: File? = null
         return try {
@@ -223,9 +227,7 @@ internal object RawHdrSidecarStore {
 
     private data class Geometry(val width: Int, val height: Int, val sdrWidth: Int, val sdrHeight: Int) {
         fun payloadBytes(): Int? {
-            if (sdrWidth <= 0 || sdrHeight <= 0 ||
-                width != ceilHalf(sdrWidth) || height != ceilHalf(sdrHeight)
-            ) return null
+            if (!RawGainmapMath.isValidSidecarSize(width, height, sdrWidth, sdrHeight)) return null
             return (ceilHalf(width).toLong() * height * 4)
                 .takeIf { it in 1..MAX_PAYLOAD_BYTES }
                 ?.toInt()
