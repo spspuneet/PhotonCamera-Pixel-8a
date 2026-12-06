@@ -1652,6 +1652,8 @@ class GlesYuvStacker(
         GLES30.glUseProgram(sabreResolveProgram)
         bindTexture(sabreResolveProgram, "uLumaAccumulator", 0, lumaAccumulatorTexture)
         bindTexture(sabreResolveProgram, "uChromaAccumulator", 1, chromaAccumulatorTexture)
+        bindTexture(sabreResolveProgram, "uReferenceY", 2, refY)
+        bindTexture(sabreResolveProgram, "uReferenceGuideNoise", 3, referenceGuideNoiseTexture)
         GLES30.glUniform2i(uniform(sabreResolveProgram, "uInputSize"), width, height)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         finishFramebufferPass("sabre.resolve")
@@ -2259,6 +2261,8 @@ class GlesYuvStacker(
         if (sabreMode && !outputUpscaleEnabled) {
             bindTexture(program, "uLumaAccumulator", 0, lumaAccumulatorTexture)
             bindTexture(program, "uChromaAccumulator", 1, chromaAccumulatorTexture)
+            bindTexture(program, "uReferenceY", 2, refY)
+            bindTexture(program, "uReferenceGuideNoise", 3, referenceGuideNoiseTexture)
         } else {
             bindTexture(program, "uAccumulator", 0, accumulatorTexture)
         }

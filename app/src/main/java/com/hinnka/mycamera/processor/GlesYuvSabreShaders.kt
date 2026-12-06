@@ -276,6 +276,26 @@ internal object GlesYuvSabreShaders {
         }
     """.trimIndent()
 
+    // Smooth subpixel flow only across consistent neighbouring tiles. At a
+    // motion boundary keep the original tile's estimate to avoid mixing objects.
+    private val coherentFlow = """
+        vec2 coherentFlowAt(sampler2D grid, vec2 gridPosition, ivec2 nearestTile) {
+            ivec2 limit = textureSize(grid, 0) - 1;
+            ivec2 base = ivec2(floor(gridPosition));
+            vec2 f = fract(gridPosition);
+            vec2 a = texelFetch(grid, clamp(base, ivec2(0), limit), 0).xy;
+            vec2 b = texelFetch(grid, clamp(base + ivec2(1, 0), ivec2(0), limit), 0).xy;
+            vec2 c = texelFetch(grid, clamp(base + ivec2(0, 1), ivec2(0), limit), 0).xy;
+            vec2 d = texelFetch(grid, clamp(base + ivec2(1, 1), ivec2(0), limit), 0).xy;
+            vec2 lo = min(min(a, b), min(c, d));
+            vec2 hi = max(max(a, b), max(c, d));
+            vec2 nearest = texelFetch(grid, clamp(nearestTile, ivec2(0), limit), 0).xy;
+            vec2 interpolated = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+            float coherence = 1.0 - smoothstep(0.125, 0.25, length(hi - lo));
+            return mix(nearest, interpolated, coherence);
+        }
+    """.trimIndent()
+
     val rejection = """
         #version 300 es
         precision highp float;
@@ -296,10 +316,12 @@ internal object GlesYuvSabreShaders {
         vec4 noiseAt(sampler2D noise, vec2 p) {
             return texture(noise, (p + 0.5) / (float($NOISE_TILE_SIZE) * vec2(textureSize(noise, 0)))) / float($NOISE_SIGMA_STORAGE_SCALE);
         }
+        $coherentFlow
         void main() {
             ivec2 p = ivec2(gl_FragCoord.xy);
             ivec2 tile = clamp(p / uAlignmentTileSize, ivec2(0), uAlignmentGridSize - 1);
-            vec2 flow = flowAt(tile);
+            vec2 gridPosition = (vec2(p) + 0.5) / float(uAlignmentTileSize) - 0.5;
+            vec2 flow = coherentFlowAt(uAlignment, gridPosition, tile);
             vec2 currentP = vec2(p) + flow;
             if (any(lessThan(currentP, vec2(0.0))) || any(greaterThan(currentP, vec2(uGuideSize - 1)))) {
                 oReverseWeight = 1.0;
@@ -351,9 +373,11 @@ internal object GlesYuvSabreShaders {
         uniform ivec2 uInputSize;
         uniform ivec2 uGuideSize;
         uniform int uUseFrameWeight;
+        $coherentFlow
         vec2 flowAt(vec2 fullPixel) {
+            if (uUseFrameWeight == 0) return vec2(0.0);
             ivec2 tile = clamp(ivec2(floor(fullPixel / 16.0)), ivec2(0), textureSize(uAlignment, 0) - 1);
-            return texelFetch(uAlignment, tile, 0).xy;
+            return coherentFlowAt(uAlignment, (fullPixel + 0.5) / 16.0 - 0.5, tile);
         }
         float acceptanceAt(vec2 fullPixel) {
             // Dilation produces one sample per four native pixels; a partial tail clamps to its last cell.
@@ -462,7 +486,37 @@ internal object GlesYuvSabreShaders {
         precision highp sampler2D;
         uniform sampler2D uLumaAccumulator;
         uniform sampler2D uChromaAccumulator;
+        uniform sampler2D uReferenceY;
+        uniform sampler2D uReferenceGuideNoise;
         uniform ivec2 uInputSize;
+        float mergedY(ivec2 p) {
+            vec2 v = texelFetch(uLumaAccumulator, clamp(p, ivec2(0), uInputSize - 1), 0).rg;
+            return v.r / max(v.g, 1.0e-6);
+        }
+        float referenceY(ivec2 p) {
+            return texelFetch(uReferenceY, clamp(p, ivec2(0), uInputSize - 1), 0).r;
+        }
+        // Restore only reference texture lost during fusion, rather than
+        // sharpening the entire result or amplifying flat-field sensor noise.
+        float detailPreservedY(ivec2 p, float fused) {
+            float reference = referenceY(p);
+            ivec2 dx = ivec2(1, 0), dy = ivec2(0, 1);
+            float rMean = 0.25 * (referenceY(p-dx) + referenceY(p+dx) +
+                                  referenceY(p-dy) + referenceY(p+dy));
+            float refHigh = reference - rMean;
+            float sigma = texture(uReferenceGuideNoise,
+                (vec2(p) + 0.5) / (2.0 * float($NOISE_TILE_SIZE) * vec2(textureSize(uReferenceGuideNoise, 0)))).a /
+                float($NOISE_SIGMA_STORAGE_SCALE);
+            sigma = max(sigma, 0.002);
+            float textureConfidence = smoothstep(2.0*sigma, 4.0*sigma, abs(refHigh));
+            if (textureConfidence <= 0.0) return fused;
+            float fMean = 0.25 * (mergedY(p-dx) + mergedY(p+dx) + mergedY(p-dy) + mergedY(p+dy));
+            float agreement = 1.0 - smoothstep(0.015 + 2.0*sigma, 0.045 + 4.0*sigma, abs(rMean-fMean));
+            float missingDetail = refHigh - (fused - fMean);
+            // Do not sharpen already-present detail or reverse edge polarity.
+            float correction = sign(refHigh) * clamp(sign(refHigh) * missingDetail, 0.0, 0.035);
+            return clamp(fused + 0.8 * textureConfidence * agreement * correction, 0.0, 1.0);
+        }
         vec2 chromaAt(ivec2 p) {
             ivec2 size = (uInputSize + 1) / 2;
             vec4 value = texelFetch(uChromaAccumulator, clamp(p, ivec2(0), size - 1), 0);
@@ -479,7 +533,7 @@ internal object GlesYuvSabreShaders {
                 mix(chromaAt(anchor), chromaAt(anchor + ivec2(1, 0)), fraction.x),
                 mix(chromaAt(anchor + ivec2(0, 1)), chromaAt(anchor + ivec2(1, 1)), fraction.x),
                 fraction.y);
-            return vec3(luma.r / luma.g, chroma);
+            return vec3(detailPreservedY(p, luma.r / max(luma.g, 1.0e-6)), chroma);
         }
     """.trimIndent()
 

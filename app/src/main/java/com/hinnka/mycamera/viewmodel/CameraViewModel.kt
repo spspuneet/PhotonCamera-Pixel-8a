@@ -5661,7 +5661,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             )
             val noiseReductionValue = denoiseStrengths.editableLuma
             val chromaNoiseReductionValue = denoiseStrengths.editableChroma
-            val photoQualityValue = settings.preferences.photoQuality
+            // Computational captures prioritise the highest JPEG fidelity.
+            val photoQualityValue = 100
             val droModeString = settings.preferences.droMode
             val currentCameraId = settings.cameraId
 

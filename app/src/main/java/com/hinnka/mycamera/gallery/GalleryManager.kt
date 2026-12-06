@@ -3984,6 +3984,7 @@ object GalleryManager {
         superResolutionScale: Float = 1.0f,
     ) = withContext(Dispatchers.IO) {
         var ownedBitmap: Bitmap? = null
+        var preparedSource: GainmapSourceSet? = null
         try {
             val photoDir = getPhotoDir(context, photoId)
             val metadata = loadMetadata(context, photoId) ?: return@withContext
@@ -4010,14 +4011,29 @@ object GalleryManager {
 
             val previewBitmap = result
 
-            val originalFile = writeInternalOriginalPhoto(photoDir, previewBitmap, photoQuality) ?: return@withContext
+            val originalFile = writeInternalOriginalPhoto(photoDir, previewBitmap, 100) ?: return@withContext
             PLog.d(TAG, "saveYuvStackedPhoto internal original saved=${originalFile.name}")
             markProcessingPhotoDisplayReady(photoId, originalFile, metadata)
             generateBokehPhoto(context, photoId, metadata, previewBitmap)
             // Auto Save
             if (shouldAutoSave) {
                 val metadata = loadMetadata(context, photoId) ?: return@withContext
-                val exportBitmap = if (hasHighQualityPhoto(context, photoId)) {
+                // Keep native-size captures on the original fused pixels, including
+                // HDR source generation. For enlarged outputs retain the low-memory
+                // decode path instead of holding another full-resolution bitmap.
+                val useInMemorySource = previewBitmap.width.toLong() * previewBitmap.height <= 20_000_000L &&
+                    metadata.computationalAperture == null && !metadata.hasAiDenoisedBase
+                val exportBitmap = if (useInMemorySource) {
+                    preparedSource = photoProcessor.prepareUltraHdrSourceFromProcessedSdr(
+                        context = context,
+                        photoId = photoId,
+                        processedSdr = previewBitmap,
+                        metadata = metadata,
+                        sharpening = sharpeningValue,
+                    )
+                    PLog.d(TAG, "YUV MAX: exporting from fused pixels without intermediate decode")
+                    previewBitmap
+                } else if (hasHighQualityPhoto(context, photoId)) {
                     // The export decodes the saved original; do not retain a second
                     // full-size copy of the stacked image while that happens.
                     previewBitmap.recycle()
@@ -4036,7 +4052,9 @@ object GalleryManager {
                     sharpeningValue,
                     noiseReductionValue,
                     chromaNoiseReductionValue,
-                    photoQuality
+                    photoQuality = photoQuality,
+                    preparedUltraHdrSource = preparedSource,
+                    bitmapComputationalBokehApplied = useInMemorySource,
                 )
             }
         } catch (e: OutOfMemoryError) {
@@ -4044,6 +4062,11 @@ object GalleryManager {
         } catch (e: Exception) {
             PLog.e(TAG, "Failed to savePhoto", e)
         } finally {
+            preparedSource?.let { source ->
+                source.hdrReference?.bitmap?.takeUnless { it.isRecycled }?.recycle()
+                source.lutLuminanceGainMap?.bitmap?.takeUnless { it.isRecycled }?.recycle()
+                source.sdrBase.takeUnless { it === ownedBitmap || it.isRecycled }?.recycle()
+            }
             ownedBitmap?.takeIf { !it.isRecycled }?.recycle()
         }
     }
