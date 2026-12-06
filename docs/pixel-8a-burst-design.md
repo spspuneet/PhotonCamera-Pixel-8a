@@ -68,3 +68,8 @@ Research anchors: Google HDR+ (https://research.google/blog/hdr-low-light-and-hi
 ## Build 18 — skip identity LUT round-trip on large RAW captures
 - Restrict the fast path to >32 MP live RAW HDR sidecar captures in encoded sRGB, no detail tiles, and no active baseline or creative LUT/recipe. Preserve the old upload's ARGB8888 quantization with a separate bitmap and create a unity linear RGBA_F16 luminance map. No full-size LUT GPU upload/render/readback is required for this identity case. Active effects and gallery edits use the original path. Preserve the full-resolution JPEG base, 20-frame fusion, HDR math and DNG.
 - Validate with identical no-LUT and applied-LUT scenes; check `RAW identity LUT shortcut`, latency, visual parity, dimensions, HDR playback and sidecar save. Not an implementation of genuine multi-frame SR or adaptive exposure yet. The remaining full-resolution gainmap SDR upload and RAW render transfer still require work; do not claim those are removed.
+
+
+## Build 19 — diagnose identity shortcut eligibility
+- Build 18: 24.878 s JPEG completion, 1/15 s ISO 615, 20 fresh frames, 14.87 sensor fps, 5.812 s SABRE, 5.378 s LUT, 1.329 s gainmap, 64 MP Lanczos Ultra HDR. Sidecar persisted successfully. Identity shortcut did not run; exact failed predicate unknown.
+- Log eligibility predicates; ignore non-pixel remarks and LUT intensity without a loaded LUT; allow encoded extended sRGB inputs, still require sRGB converted output. Preserve actual recipe adjustments and curves. Add regression cases. Speedup not demonstrated yet. Compare same scene; no exposure changes.

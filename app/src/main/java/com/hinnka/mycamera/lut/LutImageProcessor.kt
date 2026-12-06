@@ -799,12 +799,20 @@ class LutImageProcessor(context: Context? = null) {
                 // sharpening. An absent LUT/default recipe is an identity pass.
                 // Match the old LUT upload's ARGB_8888 quantization, retain distinct
                 // bitmap ownership, and synthesize the exact unity luminance ratio.
-                if (allowLargeRawIdentityShortcut && !forDetailTiles &&
-                    bitmap.width.toLong() * bitmap.height > 32_000_000L &&
-                    bitmap.colorSpace?.id == ColorSpace.get(ColorSpace.Named.SRGB).id &&
-                    (bitmap.config == Bitmap.Config.ARGB_8888 || bitmap.config == Bitmap.Config.RGBA_F16) &&
-                    baselineLayer.isIdentityForRawHdr() && creativeLayer.isIdentityForRawHdr()
-                ) {
+                val largeRaw = allowLargeRawIdentityShortcut && !forDetailTiles &&
+                    bitmap.width.toLong() * bitmap.height > 32_000_000L
+                val encodedSrgb = bitmap.colorSpace.isEncodedSrgbFamily()
+                val supportedConfig = bitmap.config == Bitmap.Config.ARGB_8888 ||
+                    bitmap.config == Bitmap.Config.RGBA_F16
+                val baselineIdentity = baselineLayer.isIdentityForRawHdr()
+                val creativeIdentity = creativeLayer.isIdentityForRawHdr()
+                if (allowLargeRawIdentityShortcut) {
+                    PLog.i(TAG, "RAW identity LUT eligibility large=$largeRaw encodedSrgb=$encodedSrgb " +
+                        "config=${bitmap.config} space=${bitmap.colorSpace?.name} " +
+                        "baselineIdentity=$baselineIdentity creativeIdentity=$creativeIdentity " +
+                        "baselineLut=${baselineLayer?.lutConfig != null} creativeLut=${creativeLayer?.lutConfig != null}")
+                }
+                if (largeRaw && encodedSrgb && supportedConfig && baselineIdentity && creativeIdentity) {
                     currentCoroutineContext().ensureActive()
                     val base = bitmap.copy(Bitmap.Config.ARGB_8888, false)
                     if (base != null && base.colorSpace?.id == ColorSpace.get(ColorSpace.Named.SRGB).id) {
@@ -829,6 +837,7 @@ class LutImageProcessor(context: Context? = null) {
                             throw failure
                         }
                     }
+                    PLog.i(TAG, "RAW identity LUT fallback: convertedSpace=${base?.colorSpace?.name} config=${base?.config}")
                     base?.recycle()
                 }
                 val rendered = applyLutStack(bitmap, baselineLayer, creativeLayer, forDetailTiles)
