@@ -201,7 +201,6 @@ private enum class SettingsPage {
     CAPTURE_STORAGE,
     VIDEO,
     PHOTO_MODE,
-    PROFESSIONAL_MODE,
     ULTRA_HIGH_RESOLUTION_MODE,
     PHANTOM,
     INTERFACE,
@@ -467,7 +466,7 @@ fun SettingsScreen(
         )
     }
     val rawTuningLensOptions = if (
-        selectedPage == SettingsPage.PROFESSIONAL_MODE || selectedPage == SettingsPage.ULTRA_HIGH_RESOLUTION_MODE
+        selectedPage == SettingsPage.PHOTO_MODE || selectedPage == SettingsPage.ULTRA_HIGH_RESOLUTION_MODE
     ) {
         val sensorSizeGroups = listOf(
             RawDcpLensOption(
@@ -1051,7 +1050,6 @@ fun SettingsScreen(
         SettingsPage.CAPTURE_STORAGE -> stringResource(R.string.settings_section_capture_storage)
         SettingsPage.VIDEO -> stringResource(R.string.settings_section_video)
         SettingsPage.PHOTO_MODE -> stringResource(R.string.settings_section_photo_mode)
-        SettingsPage.PROFESSIONAL_MODE -> stringResource(R.string.settings_section_professional_mode)
         SettingsPage.ULTRA_HIGH_RESOLUTION_MODE ->
             stringResource(R.string.settings_section_ultra_high_resolution_mode)
         SettingsPage.PHANTOM -> stringResource(R.string.phantom)
@@ -2108,9 +2106,9 @@ fun SettingsScreen(
                         }
 
                     }
-                }
 
-                SettingsPage.PROFESSIONAL_MODE -> {
+                    Spacer(modifier = Modifier.height(24.dp))
+
                     SettingsSection(title = stringResource(R.string.settings_raw_tuning_title)) {
                         RawTuningScopeSelector(rawTuningLensOptions, rawTuningLensId) { rawTuningLensId = it }
                         RawTuningFileActions(preferencesRepository)
@@ -3408,25 +3406,11 @@ private fun SettingsCategoryOverview(
             title = stringResource(R.string.settings_section_photo_mode),
             description = listOf(
                 stringResource(R.string.settings_multi_frame_denoise_frame_count),
-                stringResource(R.string.settings_jpg_multi_frame_denoise_output_scale),
-                stringResource(R.string.settings_nr_level),
-                stringResource(R.string.settings_edge_level)
+                stringResource(R.string.settings_hdr_plus_frame_count),
+                stringResource(R.string.settings_raw_max_output_scale),
+                stringResource(R.string.settings_raw_group_capture_output)
             ).joinToString(" · "),
             onClick = { onPageSelected(SettingsPage.PHOTO_MODE) }
-        )
-
-        SettingsCategoryDivider()
-
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_professional_mode),
-            description = listOf(
-                stringResource(R.string.settings_professional_group_max_hdr),
-                stringResource(R.string.settings_professional_group_image_quality),
-                stringResource(R.string.settings_raw_group_development),
-                stringResource(R.string.settings_raw_group_capture_output),
-                stringResource(R.string.settings_raw_group_sensor_correction),
-            ).joinToString(" · "),
-            onClick = { onPageSelected(SettingsPage.PROFESSIONAL_MODE) }
         )
 
         if (UltraHighResolutionProfiles.isSupportedDevice()) {

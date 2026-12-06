@@ -5,6 +5,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RawGainmapMathTest {
+    @org.junit.Test
+    fun largeOutputGainMapStaysBounded() {
+        org.junit.Assert.assertEquals(2, RawGainmapMath.downsampleForSize(4624, 3472))
+        org.junit.Assert.assertEquals(4, RawGainmapMath.downsampleForSize(9248, 6944))
+        org.junit.Assert.assertEquals(4, RawGainmapMath.downsampleForSize(6944, 9248))
+    }
+
     @Test
     fun decodesStandardSrgbTransferFunction() {
         assertEquals(0f, RawGainmapMath.srgbToLinear(0f), 0.000001f)

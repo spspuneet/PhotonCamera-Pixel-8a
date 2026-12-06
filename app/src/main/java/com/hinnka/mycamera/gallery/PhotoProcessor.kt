@@ -338,7 +338,7 @@ class PhotoProcessor(
                         useComputationalAperture = true,
                         applyFrameWatermark = false,
                         onLutLuminanceGainMap = { lutLuminanceGainBitmap = it },
-                        lutLuminanceGainDownsample = RawGainmapMath.DOWNSAMPLE,
+                        lutLuminanceGainDownsample = RawGainmapMath.downsampleForSize(bitmap.width, bitmap.height),
                         persistBokeh = persistBokeh,
                         forDetailTiles = forDetailTiles,
                     )
@@ -444,7 +444,7 @@ class PhotoProcessor(
             sdrBitmap,
             colorCorrection.baselineLayer,
             colorCorrection.creativeLayer,
-            luminanceGainDownsample = RawGainmapMath.DOWNSAMPLE,
+            luminanceGainDownsample = RawGainmapMath.downsampleForSize(sdrBitmap.width, sdrBitmap.height),
             forDetailTiles = forDetailTiles,
         )
         val luminanceGain = rendered.luminanceGainMap
@@ -535,7 +535,7 @@ class PhotoProcessor(
             sdrBitmap,
             colorCorrection.baselineLayer,
             colorCorrection.creativeLayer,
-            luminanceGainDownsample = RawGainmapMath.DOWNSAMPLE,
+            luminanceGainDownsample = RawGainmapMath.downsampleForSize(sdrBitmap.width, sdrBitmap.height),
             forDetailTiles = forDetailTiles,
         )
         sdrBitmap = lutStackResult.bitmap
@@ -660,10 +660,9 @@ class PhotoProcessor(
     }
 
     private fun alignLutLuminanceGainMapToSdr(sdrBitmap: Bitmap, gainMap: Bitmap): Bitmap {
-        val targetWidth = ((sdrBitmap.width + RawGainmapMath.DOWNSAMPLE - 1) /
-            RawGainmapMath.DOWNSAMPLE).coerceAtLeast(1)
-        val targetHeight = ((sdrBitmap.height + RawGainmapMath.DOWNSAMPLE - 1) /
-            RawGainmapMath.DOWNSAMPLE).coerceAtLeast(1)
+        val downsample = RawGainmapMath.downsampleForSize(sdrBitmap.width, sdrBitmap.height)
+        val targetWidth = ((sdrBitmap.width + downsample - 1) / downsample).coerceAtLeast(1)
+        val targetHeight = ((sdrBitmap.height + downsample - 1) / downsample).coerceAtLeast(1)
         if (gainMap.width == targetWidth && gainMap.height == targetHeight) return gainMap
 
         PLog.d(

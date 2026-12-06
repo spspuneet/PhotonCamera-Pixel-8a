@@ -46,8 +46,9 @@ class GpuReferenceGainmapProducer : GainmapProducer {
         }
         val expectedColorSpace = ColorSpace.get(ColorSpace.Named.LINEAR_EXTENDED_SRGB)
         val lut = source.lutLuminanceGainMap ?: return null
-        val width = downsampleDimension(sdrBase.width, RAW_CONFIG.downsample)
-        val height = downsampleDimension(sdrBase.height, RAW_CONFIG.downsample)
+        val downsample = RawGainmapMath.downsampleForSize(sdrBase.width, sdrBase.height)
+        val width = downsampleDimension(sdrBase.width, downsample)
+        val height = downsampleDimension(sdrBase.height, downsample)
         if (lut.encoding != LuminanceGainMapEncoding.LINEAR_RATIO ||
             lut.bitmap.isRecycled ||
             lut.bitmap.config != Bitmap.Config.RGBA_F16 ||
@@ -145,9 +146,13 @@ class GpuReferenceGainmapProducer : GainmapProducer {
     }
 
     private fun checkSidecarSize(width: Int, height: Int, sdrWidth: Int, sdrHeight: Int) {
+        // Existing gallery photos may carry the old half-resolution sidecar.
+        val factor = RawGainmapMath.downsampleForSize(sdrWidth, sdrHeight)
         require(sdrWidth > 0 && sdrHeight > 0 &&
-            width == downsampleDimension(sdrWidth, RAW_CONFIG.downsample) &&
-            height == downsampleDimension(sdrHeight, RAW_CONFIG.downsample)
+            (width == downsampleDimension(sdrWidth, factor) &&
+                height == downsampleDimension(sdrHeight, factor) ||
+             width == downsampleDimension(sdrWidth, RAW_CONFIG.downsample) &&
+                height == downsampleDimension(sdrHeight, RAW_CONFIG.downsample))
         ) { "RAW HDR sidecar size does not match its SDR base" }
     }
 

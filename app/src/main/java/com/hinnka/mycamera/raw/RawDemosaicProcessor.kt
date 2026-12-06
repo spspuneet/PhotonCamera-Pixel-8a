@@ -6731,7 +6731,7 @@ class RawDemosaicProcessor {
     }
 
     private fun exportHdrSidecarTexture(sdrWidth: Int, sdrHeight: Int): RawHdrSidecarTexture? {
-        val downsample = RawGainmapMath.DOWNSAMPLE
+        val downsample = RawGainmapMath.downsampleForSize(sdrWidth, sdrHeight)
         val width = (sdrWidth + downsample - 1) / downsample
         val height = (sdrHeight + downsample - 1) / downsample
         val startNs = System.nanoTime()

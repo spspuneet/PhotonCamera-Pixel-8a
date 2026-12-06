@@ -6,6 +6,12 @@ import kotlin.math.abs
 
 internal object RawGainmapMath {
     const val DOWNSAMPLE = 2
+    private const val LARGE_IMAGE_PIXELS = 32_000_000L
+
+    // Keep the usual half-resolution map at native sizes; large output scaling
+    // must not quadruple gain-map storage and bandwidth unnecessarily.
+    fun downsampleForSize(width: Int, height: Int): Int =
+        if (width.toLong() * height > LARGE_IMAGE_PIXELS) 4 else DOWNSAMPLE
     const val MIN_GAIN_RATIO = 0.25f
     const val MAX_GAIN_RATIO = 4.0f
     const val OFFSET = 1e-4f

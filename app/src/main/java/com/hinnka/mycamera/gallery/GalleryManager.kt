@@ -2168,7 +2168,14 @@ object GalleryManager {
                     imageWidth = outputBitmap.width,
                     imageHeight = outputBitmap.height
                 )
-                val directJpeg444 = shouldPreferJpeg444 && !isLivePhoto &&
+                // Build 15 spent 8.5 s in a failed native 4:4:4 JPEG/R attempt at 9248 pixels.
+                // Bypass only oversized HDR exports; retain the setting for ordinary sizes.
+                val useJpeg444ForOutput = shouldPreferJpeg444 &&
+                    !(outputGainmapResult != null && maxOf(outputBitmap.width, outputBitmap.height) > 8192)
+                if (shouldPreferJpeg444 && !useJpeg444ForOutput) {
+                    PLog.i(TAG, "RAW export policy: skip oversized native JPEG444; standard JPEG/R size=${outputBitmap.width}x${outputBitmap.height}")
+                }
+                val directJpeg444 = useJpeg444ForOutput && !isLivePhoto &&
                     exportDestination.savePath != PhotoSavePath.EXTERNAL_TREE && Jpeg444ExportEncoder.isSupported
                 if (!directJpeg444) {
                     var jpegEncoded = false
@@ -2179,13 +2186,13 @@ object GalleryManager {
                             quality = photoQuality,
                             captureInfo = captureInfo,
                             gainmapResult = if (isLivePhoto) null else outputGainmapResult,
-                            preferJpeg444 = shouldPreferJpeg444,
+                            preferJpeg444 = useJpeg444ForOutput,
                         )
                     }
                     PLog.d(
                         TAG,
                         "exportPhoto JPEG encode took ${exportWriteElapsed}ms, " +
-                            "jpeg444=$shouldPreferJpeg444, success=$jpegEncoded"
+                            "jpeg444=$useJpeg444ForOutput, success=$jpegEncoded"
                     )
                     if (!jpegEncoded) {
                         if (outputBitmap !== processedBitmap && !outputBitmap.isRecycled) {
