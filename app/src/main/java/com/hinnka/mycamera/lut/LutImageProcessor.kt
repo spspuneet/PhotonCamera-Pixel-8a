@@ -788,12 +788,49 @@ class LutImageProcessor(context: Context? = null) {
         creativeLayer: LutRenderLayer?,
         luminanceGainDownsample: Int = 1,
         forDetailTiles: Boolean = false,
+        allowLargeRawIdentityShortcut: Boolean = false,
     ): LutStackRenderResult {
         var ownedRender: Bitmap? = null
         var ownedGainMap: Bitmap? = null
         try {
             return withContext(glDispatcher) {
                 val startNs = System.nanoTime()
+                // RAW capture has already applied its camera profile, tone mapping and
+                // sharpening. An absent LUT/default recipe is an identity pass.
+                // Match the old LUT upload's ARGB_8888 quantization, retain distinct
+                // bitmap ownership, and synthesize the exact unity luminance ratio.
+                if (allowLargeRawIdentityShortcut && !forDetailTiles &&
+                    bitmap.width.toLong() * bitmap.height > 32_000_000L &&
+                    bitmap.colorSpace?.id == ColorSpace.get(ColorSpace.Named.SRGB).id &&
+                    (bitmap.config == Bitmap.Config.ARGB_8888 || bitmap.config == Bitmap.Config.RGBA_F16) &&
+                    baselineLayer.isIdentityForRawHdr() && creativeLayer.isIdentityForRawHdr()
+                ) {
+                    currentCoroutineContext().ensureActive()
+                    val base = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                    if (base != null && base.colorSpace?.id == ColorSpace.get(ColorSpace.Named.SRGB).id) {
+                        var unity: Bitmap? = null
+                        try {
+                            val factor = luminanceGainDownsample.coerceAtLeast(1)
+                            val width = (bitmap.width + factor - 1) / factor
+                            val height = (bitmap.height + factor - 1) / factor
+                            val gain = Bitmap.createBitmap(
+                                width, height, Bitmap.Config.RGBA_F16, true,
+                                ColorSpace.get(ColorSpace.Named.LINEAR_EXTENDED_SRGB),
+                            )
+                            unity = gain
+                            // R=1, G=B=0, A=1 is exactly the shader's identity ratio.
+                            gain.eraseColor(android.graphics.Color.RED)
+                            currentCoroutineContext().ensureActive()
+                            PLog.i(TAG, "RAW identity LUT shortcut base=${base.width}x${base.height} gain=${width}x$height elapsedMs=${(System.nanoTime() - startNs) / 1_000_000L}")
+                            return@withContext LutStackRenderResult(base, gain)
+                        } catch (failure: Throwable) {
+                            unity?.recycle()
+                            base.recycle()
+                            throw failure
+                        }
+                    }
+                    base?.recycle()
+                }
                 val rendered = applyLutStack(bitmap, baselineLayer, creativeLayer, forDetailTiles)
                 if (rendered !== bitmap) ownedRender = rendered
                 val stackMs = (System.nanoTime() - startNs) / 1_000_000L

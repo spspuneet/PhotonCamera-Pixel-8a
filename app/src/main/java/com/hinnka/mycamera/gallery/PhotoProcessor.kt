@@ -446,6 +446,8 @@ class PhotoProcessor(
             colorCorrection.creativeLayer,
             luminanceGainDownsample = RawGainmapMath.downsampleForSize(sdrBitmap.width, sdrBitmap.height),
             forDetailTiles = forDetailTiles,
+            // Restrict the shortcut to a live RAW capture, not gallery edits or imported images.
+            allowLargeRawIdentityShortcut = texture != null && !allowScaledTexture,
         )
         val luminanceGain = rendered.luminanceGainMap
         if (luminanceGain == null || rendered.bitmap.colorSpace?.isSrgb != true) {

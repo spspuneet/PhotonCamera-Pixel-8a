@@ -12,6 +12,11 @@ data class LutRenderLayer(
     val colorRecipeParams: ColorRecipeParams?
 )
 
+// Deliberately conservative: no loaded LUT and no non-default recipe.
+internal fun LutRenderLayer?.isIdentityForRawHdr(): Boolean =
+    this == null || (lutConfig == null &&
+        (colorRecipeParams == null || colorRecipeParams == ColorRecipeParams.DEFAULT))
+
 data class ResolvedColorCorrectionStack(
     val target: BaselineColorCorrectionTarget?,
     val baselineLutId: String? = null,
