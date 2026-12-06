@@ -7697,6 +7697,13 @@ class Camera2Controller(private val context: Context) {
         _state.value = _state.value.copy(isLogLutActive = isLogLut)
     }
 
+    fun setPhotoSceneMode(mode: PhotoSceneMode) {
+        _state.update { it.copy(photoSceneMode = mode) }
+        setVirtualApertureEnabled(mode == PhotoSceneMode.PORTRAIT)
+        if (mode == PhotoSceneMode.PORTRAIT) setAperture(2.0f)
+        if (mode == PhotoSceneMode.NIGHT) setFlashMode(CameraMetadata.FLASH_MODE_OFF)
+    }
+
     fun setCaptureMode(mode: CaptureMode, ultraHighResolution: Boolean? = null) {
         val state = _state.value
         // Preference updates only select the base Camera2 mode. They leave an active Ultra HD mode intact.

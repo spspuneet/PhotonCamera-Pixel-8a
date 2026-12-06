@@ -287,6 +287,8 @@ data class ManualWhiteBalanceMatrix(
 /**
  * 相机状态数据类
  */
+enum class PhotoSceneMode { PHOTO, NIGHT, PORTRAIT }
+
 data class CameraState(
     // 当前相机
     val currentCameraId: String = "",
@@ -416,6 +418,7 @@ data class CameraState(
     val longitude: Double? = null,
     val isP3Supported: Boolean = false,
     val captureMode: CaptureMode = CaptureMode.PHOTO,
+    val photoSceneMode: PhotoSceneMode = PhotoSceneMode.PHOTO,
     val photoPreviewStabilizationEnabled: Boolean = false,
     val videoConfig: VideoConfig = VideoConfig(),
     val videoCapabilities: VideoCapabilities = VideoCapabilities(),
@@ -471,9 +474,11 @@ data class CameraState(
     // Resolve the configured count without depending on the multi-frame enablement above.
     private val normalizedHdrPlusFrameCount: Int
         get() = MultiFrameConfig.normalizeHdrPlusFrameCount(
-            hdrPlusFrameCountsByCameraId[currentCameraId]
+            (hdrPlusFrameCountsByCameraId[currentCameraId]
                 ?: currentSensorSizeKey?.let(hdrPlusFrameCountsByCameraId::get)
-                ?: hdrPlusFrameCount,
+                ?: hdrPlusFrameCount).let { count ->
+                if (photoSceneMode == PhotoSceneMode.NIGHT) maxOf(count, 16) else count
+            },
             bracketExposureEnabled = hdrPlusMergeMode.supportsBracketExposure &&
                 hdrPlusBracketExposureEnabled,
         )
@@ -513,7 +518,8 @@ data class CameraState(
         get() = when {
             ultraHighResolutionEnabled -> normalizedUltraHighResolutionFrameCount
             isJpgMaxEnabled -> MultiFrameConfig.normalizeDenoiseFrameCount(
-                jpgMultiFrameDenoiseFrameCount
+                if (photoSceneMode == PhotoSceneMode.NIGHT) maxOf(jpgMultiFrameDenoiseFrameCount, 12)
+                else jpgMultiFrameDenoiseFrameCount
             )
             isRawMaxEnabled -> normalizedHdrPlusFrameCount
             else -> 1

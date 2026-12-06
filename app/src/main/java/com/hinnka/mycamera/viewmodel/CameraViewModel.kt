@@ -3624,7 +3624,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     /**
      * Applies the base capture mode and its RAW output together before reopening the camera.
      */
-    fun setShootingMode(mode: CaptureMode, useRaw: Boolean?, ultraHighResolution: Boolean = false) {
+    fun setShootingMode(
+        mode: CaptureMode,
+        useRaw: Boolean?,
+        ultraHighResolution: Boolean = false,
+        sceneMode: PhotoSceneMode? = null,
+    ) {
         val current = state.value
         if (!current.canSwitchShootingMode()) return
         if (ultraHighResolution && (mode != CaptureMode.PHOTO || !current.ultraHighResolutionSupported)) return
@@ -3632,17 +3637,28 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val standardRaw = useRaw.takeUnless { ultraHighResolution }
         val rawNeedsUpdate = standardRaw != null &&
             (current.useRaw != standardRaw || userPreferencesRepository.current.useRaw != standardRaw)
-        if (current.captureMode == mode && current.ultraHighResolutionEnabled == ultraHighResolution && !rawNeedsUpdate) return
+        val targetScene = if (mode == CaptureMode.VIDEO) PhotoSceneMode.PHOTO
+            else sceneMode ?: current.photoSceneMode
+        val sceneNeedsUpdate = targetScene != current.photoSceneMode
+        if (current.captureMode == mode && current.ultraHighResolutionEnabled == ultraHighResolution &&
+            !rawNeedsUpdate && !sceneNeedsUpdate) return
 
         shootingModeSwitchJob = viewModelScope.launch {
             cameraLookMutex.withLock {
+                if (!state.value.canSwitchShootingMode()) return@withLock
+                if (targetScene == PhotoSceneMode.PORTRAIT && !DepthModelManager.isInstalled(getApplication())) {
+                    return@withLock
+                }
                 applyCameraFeatureUpdate(
                     CameraFeatureUpdate(
                         captureMode = SettingValue(mode),
                         ultraHighResolution = ultraHighResolution,
                         useRaw = standardRaw?.let(::SettingValue),
+                        useJpgMax = if (sceneMode != null && mode == CaptureMode.PHOTO && standardRaw == false)
+                            SettingValue(true) else null,
                     )
                 )
+                cameraController.setPhotoSceneMode(targetScene)
             }
         }
     }
@@ -5698,6 +5714,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 MgcMergeMethod.SPATIAL_BAYER
             }
             val superResScale = when {
+                settings.state.photoSceneMode != PhotoSceneMode.PHOTO -> 1f
                 captureInfo.isUltraHighResolutionRaw -> 1f
                 isRawStack && settings.preferences.useRawMax && rawSpatialOutputMode == MgcSpatialOutputMode.RGB ->
                     settings.state.multiFrameOutputScale
@@ -6303,11 +6320,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun applyDefaultVirtualAperture(aperture: Float) {
-        val enabled = aperture > 0f && DepthModelManager.isInstalled(getApplication())
+        val portrait = state.value.photoSceneMode == PhotoSceneMode.PORTRAIT
+        val enabled = portrait && DepthModelManager.isInstalled(getApplication())
         setVirtualApertureAuto(enabled)
-        if (enabled) {
-            setAperture(aperture)
-        }
+        if (enabled) setAperture(if (aperture > 0f) aperture else 2.0f)
     }
 
     /**

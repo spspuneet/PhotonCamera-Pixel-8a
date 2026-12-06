@@ -98,6 +98,10 @@ import com.hinnka.mycamera.R
 import com.hinnka.mycamera.lut.PresetThumbnailInput
 import com.hinnka.mycamera.camera.AspectRatio
 import com.hinnka.mycamera.camera.CameraState
+import com.hinnka.mycamera.camera.PhotoSceneMode
+import com.hinnka.mycamera.ml.DepthModelManager
+import com.hinnka.mycamera.ml.DepthModelDownloadState
+import com.hinnka.mycamera.ml.HfModelSource
 import com.hinnka.mycamera.camera.FocusPointSource
 import com.hinnka.mycamera.camera.LensType
 import com.hinnka.mycamera.camera.MeteringMode
@@ -139,9 +143,9 @@ enum class ActivePanel {
 }
 
 private enum class CameraShootingMode {
-    PROFESSIONAL,
+    NIGHT,
+    PORTRAIT,
     PHOTO,
-    ULTRA_HIGH_RESOLUTION,
     VIDEO
 }
 
@@ -267,7 +271,8 @@ fun CameraScreen(
     val lookSelection by viewModel.lutLookSelection.collectAsState()
     val currentLutId = lookSelection.lutId
     val presetLookSelected = lookSelection.presetRecipe != null
-    val lutSwipeState = rememberLutSwipeState()
+    var showManualControls by remember { mutableStateOf(false) }
+    var showPortraitDownload by remember { mutableStateOf(false) }
     val currentLutLook by viewModel.currentLutLook.collectAsState()
     val currentRecipeParams = currentLutLook.recipe
     val canEditCurrentLut = !presetLookSelected && !currentLutLook.fromPreset &&
@@ -716,39 +721,46 @@ fun CameraScreen(
     }
 
     fun setShootingModeWithPreviewTransition(mode: CameraShootingMode) {
-        if (mode == CameraShootingMode.PROFESSIONAL && !state.isRawSupported) return
-        val targetUltraHighResolution = mode == CameraShootingMode.ULTRA_HIGH_RESOLUTION
-        if (targetUltraHighResolution && !state.ultraHighResolutionSupported) return
-        if ((targetUltraHighResolution || state.ultraHighResolutionEnabled) && !state.canChangeUltraHighResolutionMode) {
+        if (mode == CameraShootingMode.PORTRAIT && !DepthModelManager.isInstalled(context)) {
+            showPortraitDownload = true
             return
         }
-
-        val targetCaptureMode = when (mode) {
-            CameraShootingMode.PROFESSIONAL,
-            CameraShootingMode.ULTRA_HIGH_RESOLUTION,
-            CameraShootingMode.PHOTO -> CaptureMode.PHOTO
-            CameraShootingMode.VIDEO -> CaptureMode.VIDEO
+        val targetCaptureMode = if (mode == CameraShootingMode.VIDEO) CaptureMode.VIDEO else CaptureMode.PHOTO
+        val scene = when (mode) {
+            CameraShootingMode.NIGHT -> PhotoSceneMode.NIGHT
+            CameraShootingMode.PORTRAIT -> PhotoSceneMode.PORTRAIT
+            else -> PhotoSceneMode.PHOTO
         }
-        val targetUseRaw = when (mode) {
-            CameraShootingMode.PROFESSIONAL -> true
-            CameraShootingMode.PHOTO -> false
-            CameraShootingMode.ULTRA_HIGH_RESOLUTION,
-            CameraShootingMode.VIDEO -> null
-        }
-        if (
-            targetCaptureMode == state.captureMode &&
-            targetUltraHighResolution == state.ultraHighResolutionEnabled &&
-            (targetUseRaw == null || targetUseRaw == state.useRaw)
-        ) {
-            return
-        }
-
+        val targetUseRaw = if (targetCaptureMode == CaptureMode.PHOTO) state.isRawSupported else null
+        if (targetCaptureMode == state.captureMode && scene == state.photoSceneMode &&
+            !state.ultraHighResolutionEnabled && (targetUseRaw == null || targetUseRaw == state.useRaw)) return
+        showManualControls = false
+        showParameterRuler = false
+        activePanel = ActivePanel.NONE
         runPreviewTransition {
             if (targetCaptureMode == CaptureMode.VIDEO && state.aspectRatio == AspectRatio.XPAN) {
                 viewModel.setAspectRatio(AspectRatio.RATIO_4_3)
             }
-            viewModel.setShootingMode(targetCaptureMode, targetUseRaw, ultraHighResolution = targetUltraHighResolution)
+            viewModel.setShootingMode(targetCaptureMode, targetUseRaw, sceneMode = scene)
         }
+    }
+
+    if (showPortraitDownload) {
+        val modelState by remember(context) { DepthModelManager.observe(context) }.collectAsState()
+        var source by remember(context) { mutableStateOf(HfModelSource.preferred(context)) }
+        LaunchedEffect(modelState) {
+            if (modelState == DepthModelDownloadState.Ready) {
+                showPortraitDownload = false
+                setShootingModeWithPreviewTransition(CameraShootingMode.PORTRAIT)
+            }
+        }
+        DepthModelDownloadDialog(
+            state = modelState,
+            source = source,
+            onSourceChange = { source = it },
+            onDownload = { DepthModelManager.download(context, source) },
+            onDismiss = { showPortraitDownload = false },
+        )
     }
 
     fun presetTargetAspectRatio(preset: CameraPreset?): AspectRatio {
@@ -1227,131 +1239,31 @@ fun CameraScreen(
                             previewBounds = coordinates.boundsInRoot()
                         }
                         .pointerInput(state.availableCameras) {
-                            val switchThreshold = max(size.width * 0.25f, 96.dp.toPx())
-                            val flingVelocity = 900.dp.toPx()
-                            val minFlingDistance = 48.dp.toPx()
-                            val touchSlop = viewConfiguration.touchSlop
-                            val longPressTimeout = viewConfiguration.longPressTimeoutMillis
                             awaitEachGesture {
                                 var gestureStartedInPreviewControl: Boolean? = null
-                                var childConsumedDrag = false
-                                // 横向滑动切换 LUT：先越过 touch slop 并确认以横向为主才进入拖动，
-                                // 竖向/斜向手势与点按不会触发。
-                                var swipeStart: Offset? = null
-                                var swipeDownTime = 0L
-                                var swipeDecided = false
-                                var swipeTracking = false
-                                val velocityTracker = VelocityTracker()
-                                fun cancelSwipe() {
-                                    if (swipeTracking) lutSwipeState.cancel()
-                                    swipeTracking = false
-                                    swipeDecided = true
-                                }
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     if (gestureStartedInPreviewControl == null) {
-                                        val firstPressedChange =
-                                            event.changes.firstOrNull { it.pressed }
-                                        val currentPreviewBounds = previewBounds
-                                        gestureStartedInPreviewControl =
-                                            if (firstPressedChange != null && currentPreviewBounds != null) {
-                                                val positionInRoot =
-                                                    currentPreviewBounds.topLeft + firstPressedChange.position
-                                                zoomBarBounds?.contains(positionInRoot) == true ||
-                                                    parameterRulerBounds?.contains(positionInRoot) == true
-                                            } else {
-                                                false
-                                            }
+                                        val first = event.changes.firstOrNull { it.pressed }
+                                        val bounds = previewBounds
+                                        gestureStartedInPreviewControl = if (first != null && bounds != null) {
+                                            val position = bounds.topLeft + first.position
+                                            zoomBarBounds?.contains(position) == true ||
+                                                parameterRulerBounds?.contains(position) == true
+                                        } else false
                                     }
-                                    if (gestureStartedInPreviewControl == true) {
-                                        if (event.changes.all { !it.pressed }) {
-                                            viewModel.isZooming = false
-                                            break
-                                        }
-                                        continue
-                                    }
-                                    if (event.changes.size >= 2) {
-                                        // Pinch to zoom
-                                        childConsumedDrag = true
-                                        cancelSwipe()
+                                    // Preserve pinch zoom, tap focus and child control gestures.
+                                    // A single-finger swipe never changes the colour processing.
+                                    if (gestureStartedInPreviewControl != true && event.changes.count { it.pressed } >= 2) {
                                         viewModel.isZooming = true
                                         val zoom = event.calculateZoom()
                                         if (zoom != 1f) {
-                                            val nextZoom =
-                                                (viewModel.zoomRatioByMain * zoom).coerceIn(
-                                                    viewModel.globalMinZoom,
-                                                    viewModel.globalMaxZoom
-                                                )
-                                            setZoomWithPreviewTransition(nextZoom)
+                                            setZoomWithPreviewTransition((viewModel.zoomRatioByMain * zoom)
+                                                .coerceIn(viewModel.globalMinZoom, viewModel.globalMaxZoom))
                                         }
                                         event.changes.forEach { it.consume() }
-                                    } else if (event.changes.size == 1) {
-                                        // Single finger -> horizontal drag for LUT switch
-                                        val change = event.changes[0]
-                                        if (change.isConsumed && change.position != change.previousPosition) {
-                                            childConsumedDrag = true
-                                            cancelSwipe()
-                                        }
-                                        if (change.pressed && !childConsumedDrag) {
-                                            val start = swipeStart ?: change.position.also {
-                                                swipeStart = it
-                                                swipeDownTime = change.uptimeMillis
-                                                velocityTracker.resetTracking()
-                                            }
-                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                            val dx = change.position.x - start.x
-                                            val dy = change.position.y - start.y
-                                            if (!swipeDecided && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
-                                                swipeDecided = true
-                                                val previousLut = viewModel.peekPreviousLut()
-                                                val nextLut = viewModel.peekNextLut()
-                                                val horizontal = abs(dx) > abs(dy) * 1.5f
-                                                // 按住超过长按时长后才移动属于长按锁焦，不再作为滑动切换
-                                                val afterLongPress =
-                                                    change.uptimeMillis - swipeDownTime >= longPressTimeout
-                                                if (
-                                                    horizontal &&
-                                                    !afterLongPress &&
-                                                    nextLut != null &&
-                                                    nextLut.id != currentLutId
-                                                ) {
-                                                    swipeTracking = true
-                                                    lutSwipeState.begin(
-                                                        width = size.width,
-                                                        threshold = switchThreshold,
-                                                        previousName = previousLut?.getName(),
-                                                        nextName = nextLut.getName(),
-                                                    )
-                                                }
-                                            }
-                                            if (swipeTracking) {
-                                                // 消费事件，使预览上的点按对焦 / 长按锁焦随之取消
-                                                change.consume()
-                                                lutSwipeState.drag(sign(dx) * max(abs(dx) - touchSlop, 0f))
-                                            }
-                                        } else if (!change.pressed && swipeTracking) {
-                                            change.consume()
-                                            val direction = lutSwipeState.release(
-                                                velocityX = velocityTracker.calculateVelocity().x,
-                                                flingVelocity = flingVelocity,
-                                                minFlingDistance = minFlingDistance,
-                                            )
-                                            swipeTracking = false
-                                            val selectedLut = when {
-                                                direction > 0 -> viewModel.switchToPreviousLut()
-                                                direction < 0 -> viewModel.switchToNextLut()
-                                                else -> null
-                                            }
-                                            if (selectedLut != null) {
-                                                lutSwipeState.commit(direction, selectedLut.getName())
-                                            } else {
-                                                lutSwipeState.cancel()
-                                            }
-                                        }
                                     }
-
                                     if (event.changes.all { !it.pressed }) {
-                                        cancelSwipe()
                                         viewModel.isZooming = false
                                         break
                                     }
@@ -1653,7 +1565,6 @@ fun CameraScreen(
                         )
                     }
 
-                    LutSwipeIndicator(state = lutSwipeState)
                 }
             }
 
@@ -1697,7 +1608,7 @@ fun CameraScreen(
                             .width(xpanSideWidth),
                         contentAlignment = Alignment.Center
                     ) {
-                        CameraParameterBarVerticel(
+                        if (showManualControls) CameraParameterBarVerticel(
                             state = state,
                             selectedParameter = selectedParameter.takeIf {
                                 showParameterRuler
@@ -1811,15 +1722,12 @@ fun CameraScreen(
                 onGalleryThumbnailBoundsChanged = { bounds ->
                     galleryThumbnailBounds = bounds
                 },
-                onFilterClick = {
-                    if (activePanel == ActivePanel.FILTERS) {
-                        activePanel = ActivePanel.NONE
-                    } else {
-                        showParameterRuler = false
-                        activePanel = ActivePanel.FILTERS
-                    }
+                onManualClick = {
+                    showManualControls = !showManualControls
+                    if (!showManualControls) showParameterRuler = false
+                    activePanel = ActivePanel.NONE
                 },
-                isFilterPanelOpen = activePanel == ActivePanel.FILTERS,
+                manualControlsVisible = showManualControls,
                 filterPanelTransition = filterPanelTransition,
                 capturePlacement = capturePlacement,
                 filterSelector = filterSelector,
@@ -1965,7 +1873,7 @@ fun CameraScreen(
                 },
                 parameterBar = {
                     AnimatedVisibility(
-                        visible = showShootingControls && !isXpan,
+                        visible = showManualControls && showShootingControls && !isXpan,
                         enter = fadeIn(tween(120)),
                         exit = ExitTransition.None
                     ) {
@@ -2208,8 +2116,8 @@ private fun Controls(
     useMultipleExposure: Boolean,
     multipleExposureState: com.hinnka.mycamera.viewmodel.MultipleExposureSessionState,
     onGalleryThumbnailBoundsChanged: (Rect) -> Unit,
-    onFilterClick: () -> Unit,
-    isFilterPanelOpen: Boolean,
+    onManualClick: () -> Unit,
+    manualControlsVisible: Boolean,
     filterPanelTransition: Transition<Boolean>,
     capturePlacement: CameraCapturePlacement,
     filterSelector: @Composable (Boolean) -> Unit,
@@ -2365,23 +2273,22 @@ private fun Controls(
                 }
 
                 PhysicalButton(
-                    onClick = onFilterClick,
-                    enabled = !isProcessing,
+                    onClick = onManualClick,
+                    enabled = !isProcessing && !isRecording,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = filterEndInset)
                         .size(width = filterWidth, height = CameraControlsLayoutDefaults.SideButtonSize)
                         .autoRotate()
-                        .semantics { selected = isFilterPanelOpen },
+                        .semantics { selected = manualControlsVisible },
                     shape = CircleShape
                 ) {
-                    Icon(
-                        imageVector = AppIcons.ColorFilters,
-                        contentDescription = stringResource(R.string.filters_panel),
-                        tint = (if (isFilterPanelOpen) AccentColor else Color.White).copy(
+                    Text(
+                        text = stringResource(R.string.pixel_manual_controls),
+                        color = (if (manualControlsVisible) AccentColor else Color.White).copy(
                             alpha = if (isProcessing) 0.35f else 1f
                         ),
-                        modifier = Modifier.size(28.dp)
+                        style = MaterialTheme.typography.labelSmall,
                     )
                 }
             }
@@ -2392,26 +2299,17 @@ private fun Controls(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Spacer(Modifier.height(CameraControlsLayoutDefaults.ModeSwitcherSpacing))
-                val showUltraHighResolution = state.ultraHighResolutionSupported || state.ultraHighResolutionEnabled
-                key(showUltraHighResolution) {
-                    CaptureModeSwitcher(
-                        shootingMode = when {
-                            state.captureMode == CaptureMode.VIDEO -> CameraShootingMode.VIDEO
-                            state.ultraHighResolutionEnabled -> CameraShootingMode.ULTRA_HIGH_RESOLUTION
-                            state.isProfessionalMode -> CameraShootingMode.PROFESSIONAL
-                            else -> CameraShootingMode.PHOTO
-                        },
-                        professionalModeEnabled = state.isRawSupported,
-                        showUltraHighResolution = showUltraHighResolution,
-                        ultraHighResolutionModeEnabled = state.ultraHighResolutionSupported &&
-                            state.canChangeUltraHighResolutionMode,
-                        enabled = modeSwitchEnabled &&
-                            !state.videoRecordingState.isRecording &&
-                            !state.videoRecordingState.isProcessing &&
-                            (!state.ultraHighResolutionEnabled || state.canChangeUltraHighResolutionMode),
-                        onModeSelected = onCaptureModeSelected
-                    )
-                }
+                CaptureModeSwitcher(
+                    shootingMode = when {
+                        state.captureMode == CaptureMode.VIDEO -> CameraShootingMode.VIDEO
+                        state.photoSceneMode == PhotoSceneMode.NIGHT -> CameraShootingMode.NIGHT
+                        state.photoSceneMode == PhotoSceneMode.PORTRAIT -> CameraShootingMode.PORTRAIT
+                        else -> CameraShootingMode.PHOTO
+                    },
+                    enabled = modeSwitchEnabled && !state.isCapturing &&
+                        !state.videoRecordingState.isRecording && !state.videoRecordingState.isProcessing,
+                    onModeSelected = onCaptureModeSelected,
+                )
             }
 
             Box(Modifier.fillMaxWidth().onFocusChanged { panelHasFocus = it.hasFocus }.focusGroup()) {
@@ -2755,15 +2653,10 @@ private fun rememberPhotoCaptureProgress(progress: PhotoCaptureProgress?): State
 @Composable
 private fun CaptureModeSwitcher(
     shootingMode: CameraShootingMode,
-    professionalModeEnabled: Boolean,
-    showUltraHighResolution: Boolean,
-    ultraHighResolutionModeEnabled: Boolean,
     enabled: Boolean,
     onModeSelected: (CameraShootingMode) -> Unit
 ) {
-    val modes = remember(showUltraHighResolution) {
-        CameraShootingMode.entries.filter { showUltraHighResolution || it != CameraShootingMode.ULTRA_HIGH_RESOLUTION }
-    }
+    val modes = CameraShootingMode.entries
     val selectedIndex = modes.indexOf(shootingMode)
     val currentSelectedIndex by rememberUpdatedState(selectedIndex)
     val currentOnModeSelected by rememberUpdatedState(onModeSelected)
@@ -2774,11 +2667,7 @@ private fun CaptureModeSwitcher(
     val rowOffset = remember { Animatable(0f) }
     var positioned by remember { mutableStateOf(false) }
 
-    fun isSelectable(mode: CameraShootingMode): Boolean = enabled && when (mode) {
-        CameraShootingMode.PROFESSIONAL -> professionalModeEnabled
-        CameraShootingMode.ULTRA_HIGH_RESOLUTION -> ultraHighResolutionModeEnabled
-        else -> true
-    }
+    fun isSelectable(mode: CameraShootingMode): Boolean = enabled
 
     BoxWithConstraints(
         modifier = Modifier
@@ -2824,7 +2713,7 @@ private fun CaptureModeSwitcher(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(enabled, professionalModeEnabled, ultraHighResolutionModeEnabled, measured) {
+                .pointerInput(enabled, measured) {
                     if (!enabled || !measured) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragEnd = { settleDrag() },
@@ -2876,9 +2765,9 @@ private const val ModeSwitcherSettleTimeoutMillis = 1500L
 
 private val CameraShootingMode.labelRes: Int
     get() = when (this) {
-        CameraShootingMode.PROFESSIONAL -> R.string.capture_mode_professional
+        CameraShootingMode.NIGHT -> R.string.pixel_night_mode
+        CameraShootingMode.PORTRAIT -> R.string.pixel_portrait_mode
         CameraShootingMode.PHOTO -> R.string.capture_mode_photo
-        CameraShootingMode.ULTRA_HIGH_RESOLUTION -> R.string.capture_mode_ultra_high_resolution
         CameraShootingMode.VIDEO -> R.string.capture_mode_video
     }
 
