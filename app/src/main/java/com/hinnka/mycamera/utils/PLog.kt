@@ -23,6 +23,39 @@ object PLog {
     // 使用线程安全的队列存储日志
     private val logQueue = ConcurrentLinkedQueue<LogEntry>()
 
+    // Independent bounded session history. Preview spam cannot evict capture milestones.
+    private const val MAX_PERFORMANCE_LOG_SIZE = 600
+    private val performanceLock = Any()
+    private val performanceLogs = java.util.ArrayDeque<LogEntry>()
+
+    private fun isCapturePerformance(entry: LogEntry): Boolean {
+        if (entry.level == LogLevel.ERROR || entry.level == LogLevel.WARNING) return true
+        val m = entry.message
+        return m.startsWith("Burst metrics ") ||
+            m.startsWith("RAW ZSL capture:") ||
+            m.startsWith("Capture reserved:") ||
+            m.startsWith("RAW burst plan:") ||
+            m.startsWith("RAWmax mergeMode=") ||
+            m.startsWith("MGC GLES RAW sharpness measurements") ||
+            m.startsWith("MGC Spatial RGB baseFrame=") ||
+            m.startsWith("MGC Sabre complete") ||
+            m.startsWith("MGC Sabre merge arena released") ||
+            m.startsWith("MGC Spatial GPU LinearRaw ready") ||
+            m.startsWith("RAW upload metrics") ||
+            m.startsWith("RAW GPU handoff timing") ||
+            m.startsWith("RAW_OUTPUT_RESAMPLING") ||
+            m.startsWith("RAW output materialization timing") ||
+            m.startsWith("RAW output schedule stage=") ||
+            m.startsWith("GPU gainmap build took") ||
+            m.startsWith("Photo export policy:") ||
+            m.startsWith("exportPhoto JPEG") ||
+            m.startsWith("JPEG 4:4:4 export encode result=") ||
+            m.startsWith("Deferred RAW DNG timing") ||
+            m.startsWith("DNG write timing") ||
+            m.startsWith("Finished processing photo:") ||
+            m.startsWith("EXIF written to ")
+    }
+
     // 日志等级
     enum class LogLevel {
         VERBOSE, DEBUG, INFO, WARNING, ERROR
@@ -117,6 +150,10 @@ object PLog {
         )
 
         logQueue.offer(entry)
+        if (isCapturePerformance(entry)) synchronized(performanceLock) {
+            performanceLogs.addLast(entry)
+            while (performanceLogs.size > MAX_PERFORMANCE_LOG_SIZE) performanceLogs.removeFirst()
+        }
         DngCaptureDiagnostics.record(
             entry.timestamp,
             level.name,
@@ -166,6 +203,12 @@ object PLog {
             appendLine("=".repeat(50))
             appendLine()
 
+            val performance = synchronized(performanceLock) { performanceLogs.toList() }
+            appendLine("=== Retained capture performance (chronological, current app process) ===")
+            appendLine("Performance entries: ${performance.size}")
+            performance.forEach { entry -> appendLine(entry.getFormattedLog()) }
+            appendLine()
+            appendLine("=== Recent general logs (newest first) ===")
             entries.forEach { entry ->
                 appendLine(entry.getFormattedLog())
             }
@@ -201,6 +244,7 @@ object PLog {
      */
     fun clearLogs() {
         logQueue.clear()
+        synchronized(performanceLock) { performanceLogs.clear() }
         Log.i(TAG, "日志已清空")
     }
 

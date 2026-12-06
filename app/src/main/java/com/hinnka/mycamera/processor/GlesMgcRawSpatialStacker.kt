@@ -385,6 +385,21 @@ internal class GlesMgcRawSpatialStacker(
     private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
     private var ownsEglContext = false
 
+    // One caller-owned staging buffer for packed RAW uploads and synchronous reference
+    // metering. The existing SafeImage lease is held until the upload completes.
+    private var rawUploadScratch: ByteBuffer? = null
+    private var rawUploadScratchAllocations = 0
+    private var rawUploadCount = 0
+    private var rawUploadElapsedNs = 0L
+
+    private fun obtainRawUploadScratch(bytes: Long): ByteBuffer {
+        rawUploadScratch?.takeIf { it.capacity().toLong() >= bytes }?.let { return it }
+        LargeDirectBuffer.free(rawUploadScratch)
+        rawUploadScratch = null
+        return checkNotNull(LargeDirectBuffer.allocate(bytes, "RAW fusion reusable unpack scratch"))
+            .also { rawUploadScratch = it; rawUploadScratchAllocations++ }
+    }
+
     private val textures = ArrayList<Int>()
     private val framebuffers = ArrayList<Int>()
     private val buffers = ArrayList<Int>()
@@ -4105,7 +4120,7 @@ internal class GlesMgcRawSpatialStacker(
         image: SafeImage,
         blackLevel: FloatArray,
     ): Float? {
-        val plane = image.planes.firstOrNull() ?: return null
+        val plane = image.rawPlaneForUpload(::obtainRawUploadScratch)
         if (
             plane.pixelStride != RAW_BYTES_PER_PIXEL ||
             plane.rowStride < sourceBounds.right * plane.pixelStride
@@ -7630,8 +7645,8 @@ internal class GlesMgcRawSpatialStacker(
     }
 
     private fun uploadRawPlane(image: SafeImage, texture: Int, label: String) {
-        val plane = image.planes.firstOrNull()
-            ?: throw IllegalArgumentException("$label has no RAW plane")
+        val startedNs = System.nanoTime()
+        val plane = image.rawPlaneForUpload(::obtainRawUploadScratch)
         require(plane.pixelStride == RAW_BYTES_PER_PIXEL) {
             "$label RAW pixel stride=${plane.pixelStride}, expected 2"
         }
@@ -7664,20 +7679,26 @@ internal class GlesMgcRawSpatialStacker(
             GLES30.GL_UNPACK_ROW_LENGTH,
             plane.rowStride / RAW_BYTES_PER_PIXEL,
         )
-        GLES30.glTexSubImage2D(
-            GLES30.GL_TEXTURE_2D,
-            0,
-            0,
-            0,
-            width,
-            height,
-            GLES30.GL_RED_INTEGER,
-            GLES30.GL_UNSIGNED_SHORT,
-            buffer,
-        )
-        GLES30.glPixelStorei(GLES30.GL_UNPACK_ROW_LENGTH, 0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        try {
+            GLES30.glTexSubImage2D(
+                GLES30.GL_TEXTURE_2D,
+                0,
+                0,
+                0,
+                width,
+                height,
+                GLES30.GL_RED_INTEGER,
+                GLES30.GL_UNSIGNED_SHORT,
+                buffer,
+            )
+        } finally {
+            GLES30.glPixelStorei(GLES30.GL_UNPACK_ROW_LENGTH, 0)
+            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        }
         checkGlError("upload $label")
+        rawUploadCount++
+        rawUploadElapsedNs += System.nanoTime() - startedNs
     }
 
     private fun createTexture(
@@ -8436,6 +8457,16 @@ internal class GlesMgcRawSpatialStacker(
     }
 
     private fun release() {
+        val scratchBytes = rawUploadScratch?.capacity() ?: 0
+        LargeDirectBuffer.free(rawUploadScratch)
+        rawUploadScratch = null
+        if (rawUploadCount > 0 || rawUploadScratchAllocations > 0) {
+            PLog.i(TAG, "RAW upload metrics uploads=$rawUploadCount scratchAllocations=$rawUploadScratchAllocations " +
+                "scratchBytes=$scratchBytes unpackAndUploadMs=${rawUploadElapsedNs / 1e6}")
+        }
+        rawUploadCount = 0
+        rawUploadScratchAllocations = 0
+        rawUploadElapsedNs = 0L
         if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
             noiseLutCache.clear()
             globalAlignment?.release()
