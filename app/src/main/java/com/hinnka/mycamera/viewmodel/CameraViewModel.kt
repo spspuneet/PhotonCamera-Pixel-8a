@@ -3303,6 +3303,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 orderedNormalFrames
             }
             val framesToProcess = processingFrames.map { it.frame }
+            if (isRawStack) logMotionExposureCandidate(orderedNormalFrames, settings.requestedRawOutputScale)
             val rawZslAnchor = photo.rawZslAnchorTimestampNs?.takeIf { isRawStack }?.let { timestampNs ->
                 orderedNormalFrames.firstOrNull { it.frame.image.timestamp == timestampNs }
             }
@@ -3326,6 +3327,58 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             )
         } else {
             saveImage(first.image, captureInfo, characteristics, captureResult, settings)
+        }
+    }
+
+    // Shadow-mode telemetry only: do not change the current exposure, frame count or fusion.
+    // Gyro describes unstabilized camera motion, not residual OIS motion or subject movement.
+    private fun logMotionExposureCandidate(frames: List<PendingRawStackFrame>, outputScale: Float) {
+        try {
+            val usable = frames.filter { pending ->
+                val frame = pending.frame
+                val gyro = frame.gyroWindow
+                !frame.fromRawZsl && frame.exposureTimeNs > 0 && frame.sensitivityIso > 0 &&
+                    pending.characteristics?.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
+                        CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME &&
+                    gyro != null && gyro.sampleCount >= 2 && gyro.coverageRatio >= 0.8f &&
+                    gyro.angularEnergy.isFinite() && gyro.angularEnergy >= 0f
+            }
+            val reference = usable.firstOrNull()
+            if (reference == null || usable.size < 3) {
+                PLog.i(TAG, "RAW motion candidate: unavailable usableGyro=${usable.size}/${frames.size} shadow=true")
+                return
+            }
+            val chars = reference.characteristics ?: return
+            val physical = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return
+            val pixels = chars.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE) ?: return
+            val focalMm = reference.captureResult?.get(CaptureResult.LENS_FOCAL_LENGTH)
+                ?: chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: return
+            val iso = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE) ?: return
+            val exposure = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE) ?: return
+            if (physical.width <= 0f || focalMm <= 0f || pixels.width <= 0) return
+            val rmsRates = usable.map { kotlin.math.sqrt(checkNotNull(it.frame.gyroWindow).angularEnergy.toDouble()) }.sorted()
+            val rate = rmsRates[rmsRates.size / 2]
+            val focalPx = focalMm.toDouble() * pixels.width / physical.width
+            val candidate = MotionAwareBurstPlanner.estimate(
+                baseIso = reference.frame.sensitivityIso,
+                baseExposureNs = reference.frame.exposureTimeNs,
+                minExposureNs = exposure.lower,
+                maxIso = iso.upper,
+                normalFrames = frames.size,
+                focalPixels = focalPx,
+                cameraAngularRateRadPerSec = rate,
+                outputScale = outputScale.toDouble(),
+            ) ?: return
+            PLog.i(TAG, "RAW motion candidate: shadow=true usableGyro=${usable.size}/${frames.size} " +
+                "rateRadSec=$rate focalPx=$focalPx estimatedUnstabilizedOutputPx=${candidate.estimatedBlurPx} " +
+                "baseNs=${reference.frame.exposureTimeNs} baseIso=${reference.frame.sensitivityIso} " +
+                "candidateNs=${candidate.exposureNs} candidateIso=${candidate.iso} " +
+                "exposureProductRatio=${candidate.exposureProductRatio} " +
+                "equalIntegrationFrames=${candidate.equalIntegrationFrames} " +
+                "currentCap=${MultiFrameConfig.MAX_FRAME_COUNT} targetCap=${RawBurstMemoryBudget.TARGET_MAX_FRAMES} " +
+                "subjectMotion=unknown oisResidual=unknown")
+        } catch (error: Exception) {
+            PLog.w(TAG, "RAW motion candidate unavailable: ${error.message}")
         }
     }
 

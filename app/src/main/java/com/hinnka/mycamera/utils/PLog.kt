@@ -37,6 +37,9 @@ object PLog {
             m.startsWith("Capture settings:") ||
             m.startsWith("RAW fusion result:") ||
             m.startsWith("RAW burst plan:") ||
+            m.startsWith("RAW motion candidate:") ||
+            m.startsWith("RAW identity LUT") ||
+            m.startsWith("LUT luminance gain timing") ||
             m.startsWith("RAWmax mergeMode=") ||
             m.startsWith("MGC GLES RAW sharpness measurements") ||
             m.startsWith("MGC Spatial RGB baseFrame=") ||

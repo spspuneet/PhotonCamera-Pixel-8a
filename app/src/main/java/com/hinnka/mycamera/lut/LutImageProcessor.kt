@@ -84,6 +84,8 @@ class LutImageProcessor(context: Context? = null) {
     private var rawThumbnailOutputProgram = 0
     private var framebufferId = 0
     private var outputTextureId = 0
+    // Identifies the bitmap just read from the ordinary RGBA8 output target.
+    private var simpleLutReadback: java.lang.ref.WeakReference<Bitmap>? = null
     private var outputFramebufferWidth = 0
     private var outputFramebufferHeight = 0
     private var pboId = 0
@@ -840,6 +842,7 @@ class LutImageProcessor(context: Context? = null) {
                     PLog.i(TAG, "RAW identity LUT fallback: convertedSpace=${base?.colorSpace?.name} config=${base?.config}")
                     base?.recycle()
                 }
+                simpleLutReadback = null
                 val rendered = applyLutStack(bitmap, baselineLayer, creativeLayer, forDetailTiles)
                 if (rendered !== bitmap) ownedRender = rendered
                 val stackMs = (System.nanoTime() - startNs) / 1_000_000L
@@ -867,7 +870,18 @@ class LutImageProcessor(context: Context? = null) {
                         } else {
                             0
                         }
-                        createLutLuminanceGainMap(bitmap, rendered, luminanceGainDownsample, preLutTexture, forDetailTiles)
+                        // The ordinary RGBA8 framebuffer contains the exact bytes just copied
+                        // into rendered (including its GL row order). Reuse that texture in
+                        // this same EGL context instead of reuploading the full-size Bitmap.
+                        // Any extra post-effect framebuffer keeps the original upload path.
+                        val postLutTexture = if (largeRaw && rendered !== bitmap &&
+                            simpleLutReadback?.get() === rendered &&
+                            rendered.config == Bitmap.Config.ARGB_8888 &&
+                            outputFramebufferWidth == rendered.width &&
+                            outputFramebufferHeight == rendered.height
+                        ) outputTextureId else 0
+                        createLutLuminanceGainMap(bitmap, rendered, luminanceGainDownsample,
+                            preLutTexture, forDetailTiles, postLutTexture)
                             .also { check(!forDetailTiles || it != null) { "Unable to create detail tile luminance sidecar" } }
                     }
                 }
@@ -897,6 +911,7 @@ class LutImageProcessor(context: Context? = null) {
         downsample: Int,
         preLutTexture: Int,
         forDetailTiles: Boolean,
+        postLutTexture: Int = 0,
     ): Bitmap? {
         if (beforeLut.width != afterLut.width || beforeLut.height != afterLut.height ||
             beforeLut.width <= 0 || beforeLut.height <= 0
@@ -928,8 +943,8 @@ class LutImageProcessor(context: Context? = null) {
             } else {
                 textures[2].also { uploadBitmapTexture(it, beforeLut) }
             }
-            val afterTexture = textures[0]
-            uploadBitmapTexture(afterTexture, afterLut)
+            val afterTexture = if (postLutTexture != 0) postLutTexture else
+                textures[0].also { uploadBitmapTexture(it, afterLut) }
             val uploadsMs = (System.nanoTime() - uploadsStartNs) / 1_000_000L
 
             val luminanceTexture = textures[1]
@@ -1018,7 +1033,7 @@ class LutImageProcessor(context: Context? = null) {
                 ).also {
                     it.copyPixelsFromBuffer(readback)
                     PLog.d(TAG, "LUT luminance gain timing size=${outputWidth}x$outputHeight " +
-                        "reusedInput=${preLutTexture != 0} uploadsMs=$uploadsMs readSyncMs=$readSyncMs " +
+                        "reusedInput=${preLutTexture != 0} reusedOutput=${postLutTexture != 0} uploadsMs=$uploadsMs readSyncMs=$readSyncMs " +
                         "readAndBitmapMs=${(System.nanoTime() - readStartNs) / 1_000_000L}")
                 }
             } finally {
@@ -1386,6 +1401,7 @@ class LutImageProcessor(context: Context? = null) {
             "Unable to render detail tile film grain"
         }
         val readFramebufferId = filmGrainOutput?.framebufferId ?: postDiffusionFramebufferId
+        simpleLutReadback = null
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, readFramebufferId)
         val pixelSize = width * height * 4
@@ -1407,6 +1423,11 @@ class LutImageProcessor(context: Context? = null) {
         // 创建临时 Bitmap
         val tempBitmap = createBitmap(width, height, colorSpace = inputColorSpace)
         tempBitmap.copyPixelsFromBuffer(pixelBuffer)
+        if (readFramebufferId == framebufferId && outputTextureId != 0 &&
+            tempBitmap.config == Bitmap.Config.ARGB_8888
+        ) {
+            simpleLutReadback = java.lang.ref.WeakReference(tempBitmap)
+        }
 
         // 翻转 Y 轴（glReadPixels 从左下角开始读取，需要翻转）
 //        val matrix = android.graphics.Matrix()
