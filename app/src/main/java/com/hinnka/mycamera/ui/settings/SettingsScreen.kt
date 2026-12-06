@@ -615,6 +615,27 @@ fun SettingsScreen(
     }
 
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
+    var diagnosticBusy by remember { mutableStateOf(false) }
+    val diagnosticExport = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null && !diagnosticBusy) {
+            diagnosticBusy = true
+            coroutineScope.launch {
+                try {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val report = com.hinnka.mycamera.utils.HardwareDiagnostics.collect(context.applicationContext)
+                        requireNotNull(context.contentResolver.openOutputStream(uri)).bufferedWriter().use { it.write(report) }
+                    }
+                    android.widget.Toast.makeText(context, R.string.hardware_diagnostics_saved, android.widget.Toast.LENGTH_SHORT).show()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.widget.Toast.makeText(context, R.string.hardware_diagnostics_failed, android.widget.Toast.LENGTH_LONG).show()
+                } finally { diagnosticBusy = false }
+            }
+        }
+    }
     val isHdrSettingsSupported = remember { Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !DeviceUtil.isHarmonyOS }
     val isHeicExportSupported = remember { HeicExportEncoder.isSupported }
     val isJpeg444ExportSupported = remember { Jpeg444ExportEncoder.isSupported }
@@ -3074,6 +3095,14 @@ fun SettingsScreen(
                         title = stringResource(R.string.settings_section_help_about),
                         showTitle = false
                     ) {
+                        NavigationSettingItem(
+                            title = stringResource(R.string.hardware_diagnostics_title),
+                            description = stringResource(R.string.hardware_diagnostics_description),
+                            enabled = !diagnosticBusy,
+                            showProgress = diagnosticBusy,
+                            onClick = { diagnosticExport.launch("PhotonCamera-Hardware-Report.txt") }
+                        )
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.1f), modifier = Modifier.padding(vertical = 8.dp))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

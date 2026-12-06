@@ -1589,4 +1589,8 @@
     <string name="frequent_filters">Frequent</string>
     <string name="camera_looks_more">More</string>
     <string name="camera_looks_collapse">Collapse</string>
+    <string name="hardware_diagnostics_title">Export hardware diagnostics</string>
+    <string name="hardware_diagnostics_description">Camera streams, accessible vendor keys, extensions, hardware codecs, sensors, memory and thermal headroom. No ADB required.</string>
+    <string name="hardware_diagnostics_saved">Hardware report saved</string>
+    <string name="hardware_diagnostics_failed">Could not save hardware report</string>
 </resources>
