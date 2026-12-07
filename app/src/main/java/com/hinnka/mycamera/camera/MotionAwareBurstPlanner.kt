@@ -14,6 +14,30 @@ internal object MotionAwareBurstPlanner {
         val equalIntegrationFrames: Int,
     )
 
+    data class BudgetedCandidate(
+        val exposureNs: Long,
+        val iso: Int,
+        val frameCount: Int,
+        val nominalIntegrationRatio: Double,
+        val estimatedBlurPx: Double,
+    )
+
+    /** Shadow mode only; nominal integration does not imply equal SNR or actual motion. */
+    fun fitBudget(ideal: Candidate, baseIso: Int, baseExposureNs: Long,
+                  normalFrames: Int, maxIso: Int, frameBudget: Int): BudgetedCandidate? {
+        if (baseIso <= 0 || maxIso < baseIso || baseExposureNs <= 0 ||
+            normalFrames <= 0 || frameBudget < normalFrames ||
+            ideal.exposureNs !in 1L..baseExposureNs || !ideal.estimatedBlurPx.isFinite()) return null
+        val integration = normalFrames.toDouble() * baseExposureNs
+        val product = baseIso.toDouble() * baseExposureNs
+        val shutter = maxOf(ideal.exposureNs.toDouble(), ceil(integration / frameBudget),
+            ceil(product / maxIso)).coerceAtMost(baseExposureNs.toDouble()).toLong()
+        val frames = ceil(integration / shutter).toInt().coerceIn(normalFrames, frameBudget)
+        val gain = (product / shutter).roundToInt().coerceIn(baseIso, maxIso)
+        return BudgetedCandidate(shutter, gain, frames, frames.toDouble() * shutter / integration,
+            ideal.estimatedBlurPx * shutter / baseExposureNs)
+    }
+
     fun estimate(
         baseIso: Int,
         baseExposureNs: Long,

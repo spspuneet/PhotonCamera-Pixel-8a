@@ -1485,6 +1485,7 @@ class RawDemosaicProcessor {
     private val mgcDenoise = GlesMgcDenoise()
     /** Final SDR/HDR pixels keep the RGBA16F layout all the way into the Bitmap. */
     private val outputTransfer = RawFloatTextureTransfer(RawFloatTextureTransfer.Layout.HALF)
+    private val compactSdrTransfer = RawFloatTextureTransfer(RawFloatTextureTransfer.Layout.RGBA8)
     private var outputTransferAvailable = false
     /** RAISR reads the finalized tile as float RGBA, so it needs its own transfer layout. */
     private val raisrTransfer = RawFloatTextureTransfer(RawFloatTextureTransfer.Layout.FLOAT)
@@ -2216,6 +2217,7 @@ class RawDemosaicProcessor {
         /** Persisted tuning SNRs of a merged capture ([RawMgcTuningSnr]). */
         mgcTuningSnr: RawMgcTuningSnr? = null,
         includeHdrSidecar: Boolean = false,
+        preferCompactSdrReadback: Boolean = false,
         onMetadata: ((RawMetadata) -> Unit)? = null,
     ): RawHdrRenderResult? = withRawHdrRenderResult {
         if ((rawData == null && gpuLinearRgbSource == null) ||
@@ -2312,6 +2314,7 @@ class RawDemosaicProcessor {
                 rawPhysicalOutputSize = rawPhysicalOutputSize,
                 includeHdrReference = includeHdrReference,
                 includeHdrSidecar = includeHdrSidecar,
+                preferCompactSdrReadback = preferCompactSdrReadback,
                 sourceDngRenderPlan = embeddedDngRenderPlan,
                 photonHdrRatio = photonHdrRatio,
                 photonSourceToShortGain = photonSourceToShortGain,
@@ -2396,6 +2399,7 @@ class RawDemosaicProcessor {
         onMetadata: ((RawMetadata) -> Unit)? = null,
         includeHdrReference: Boolean = false,
         includeHdrSidecar: Boolean = false,
+        preferCompactSdrReadback: Boolean = false,
         captureHdrNetMaxRatio: Float = RawSceneExposureMath.FAST_MOMENTS_MAX_HDR_RATIO,
         captureProfilePreparationRequested: Boolean = false,
         capturePhotonPgtmRequested: Boolean = false,
@@ -3976,7 +3980,10 @@ class RawDemosaicProcessor {
             val sourceTextureForOutput = sharpenTextureId
 
             // 7. 第四步：输出旋转 (Output Pass)
-            setupOutputFramebuffer(finalWidth, finalHeight)
+            val compactSdr = preferCompactSdrReadback && renderHdrSidecar &&
+                borrowedGpuSource != null && outputGeometry.resample && !outputGeometry.raisrUpsample &&
+                finalWidth.toLong() * finalHeight > 32_000_000L
+            setupOutputFramebuffer(finalWidth, finalHeight, prepareHalfTransfer = !compactSdr)
             // MGC RAISR magnifies on its own, so this path finalizes the frame on
             // its native grid and lifts it in one RAISR step instead of letting
             // RawOutputPass resample it with Lanczos-3.
@@ -4026,7 +4033,8 @@ class RawDemosaicProcessor {
             fun readSdrPixels(width: Int, height: Int, label: String = "SDR"): Bitmap? {
                 val startNs = System.nanoTime()
                 return try {
-                    readPixels(width, height, workingColorSpace, label)
+                    val compact = if (compactSdr && label == "SDR") readCompactSdrPixels(width, height) else null
+                    compact ?: readPixels(width, height, workingColorSpace, label)
                 } finally {
                     pixelTransferAndBitmapNs += System.nanoTime() - startNs
                 }
@@ -6660,7 +6668,7 @@ class RawDemosaicProcessor {
         checkGlError("setupSharpenFramebuffer")
     }
 
-    private fun setupOutputFramebuffer(width: Int, height: Int) {
+    private fun setupOutputFramebuffer(width: Int, height: Int, prepareHalfTransfer: Boolean = true) {
         require(width in 1..maxTextureSize && height in 1..maxTextureSize) {
             "RAW output ${width}x$height exceeds GL_MAX_TEXTURE_SIZE=$maxTextureSize"
         }
@@ -6709,8 +6717,13 @@ class RawDemosaicProcessor {
         // Allocate/compile before rendering; SDR, HDR and smaller edge tiles reuse this storage.
         val transferPrepareStartNs = System.nanoTime()
         outputTransferAvailable = try {
-            outputTransfer.prepare(width, height)
-            true
+            if (prepareHalfTransfer) {
+                outputTransfer.prepare(width, height)
+                true
+            } else {
+                outputTransfer.releaseBuffers()
+                false
+            }
         } catch (error: RawFloatTextureTransfer.BufferUnavailableException) {
             outputTransfer.releaseBuffers()
             PLog.w(TAG, "RAW output transfer allocation unavailable; using direct readback: ${error.message}")
@@ -8238,6 +8251,37 @@ class RawDemosaicProcessor {
      * The transfer owns aligned stripes and the framebuffer fallback for unsupported compute.
      * texelFetch preserves the former readPixels row order, including a tile's partial viewport.
      */
+    private fun readCompactSdrPixels(width: Int, height: Int): Bitmap? {
+        var bitmap: Bitmap? = null
+        var completed = false
+        val start = System.nanoTime()
+        try {
+            compactSdrTransfer.read(
+                texture = outputTextureId, width = width, height = height,
+                label = "RAW compact SDR", writable = false, logTag = TAG,
+                beforeMap = {
+                    bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888,
+                        true, android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
+                },
+                consume = { pixels ->
+                    checkNotNull(bitmap).copyPixelsFromBuffer(pixels)
+                },
+            )
+            completed = true
+            PLog.i(TAG, "RAW compact SDR success size=${width}x$height bytes=${width.toLong() * height * 4} elapsedMs=${(System.nanoTime() - start) / 1e6}")
+            return bitmap
+        } catch (error: Exception) {
+            PLog.w(TAG, "RAW compact SDR fallback: ${error.message}")
+            return null
+        } catch (error: OutOfMemoryError) {
+            PLog.w(TAG, "RAW compact SDR memory fallback: ${error.message}")
+            return null
+        } finally {
+            compactSdrTransfer.releaseBuffers()
+            if (!completed) bitmap?.recycle()
+        }
+    }
+
     private fun readPixels(
         width: Int,
         height: Int,
@@ -8495,6 +8539,7 @@ class RawDemosaicProcessor {
             0
         )
         outputTransfer.release()
+        compactSdrTransfer.release()
 
         if (lensShadingTextureId != 0) GLES30.glDeleteTextures(
             1,

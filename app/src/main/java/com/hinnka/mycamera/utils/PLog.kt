@@ -38,6 +38,7 @@ object PLog {
             m.startsWith("RAW fusion result:") ||
             m.startsWith("RAW burst plan:") ||
             m.startsWith("RAW motion candidate:") ||
+            m.startsWith("RAW compact SDR") ||
             m.startsWith("RAW identity LUT") ||
             m.startsWith("LUT luminance gain timing") ||
             m.startsWith("RAWmax mergeMode=") ||

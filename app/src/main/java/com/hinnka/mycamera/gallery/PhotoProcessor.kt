@@ -26,6 +26,7 @@ import com.hinnka.mycamera.hdr.SourceKind
 import com.hinnka.mycamera.lut.ColorCorrectionPipelineResolver
 import com.hinnka.mycamera.lut.LutImageProcessor
 import com.hinnka.mycamera.lut.LutManager
+import com.hinnka.mycamera.lut.isIdentityForRawHdr
 import com.hinnka.mycamera.processor.DepthBokehProcessor
 import com.hinnka.mycamera.processor.BokehStyle
 import com.hinnka.mycamera.raw.RawOutputScaling
@@ -1274,6 +1275,12 @@ class PhotoProcessor(
         return AspectRatio.entries.minBy { ratio ->
             abs(ratio.getValue(metadataIsLandscape) - metadataAspect)
         }
+    }
+
+    internal suspend fun canUseCompactRawSdr(metadata: MediaMetadata): Boolean {
+        if (!supportsRawHdrSidecar(metadata) || metadata.frameId != null) return false
+        val stack = resolveColorCorrection(metadata)
+        return stack.baselineLayer.isIdentityForRawHdr() && stack.creativeLayer.isIdentityForRawHdr()
     }
 
     private suspend fun resolveColorCorrection(metadata: MediaMetadata) =

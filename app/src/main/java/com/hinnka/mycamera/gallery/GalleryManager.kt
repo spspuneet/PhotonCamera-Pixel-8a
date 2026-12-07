@@ -4743,10 +4743,13 @@ object GalleryManager {
 
                 if (canBypassDngPixels) {
                     val renderStartMs = System.currentTimeMillis()
+                    val compactSdr = shouldAutoSave && updatedMetadata.manualHdrEffectEnabled &&
+                        photoProcessor.canUseCompactRawSdr(updatedMetadata)
                     val inMemoryResult = processor.processDngBufferForHdrSources(
                         context = context,
                         includeHdrReference = updatedMetadata.manualHdrEffectEnabled && shouldAutoSave,
                         includeHdrSidecar = updatedMetadata.manualHdrEffectEnabled && supportsRawHdrSidecar(updatedMetadata),
+                        preferCompactSdrReadback = compactSdr,
                         photonHdrRatio = dngProfilePreparation.hdrRatio,
                         photonSourceToShortGain = dngProfilePreparation.finalShortGain,
                         rawData = null,

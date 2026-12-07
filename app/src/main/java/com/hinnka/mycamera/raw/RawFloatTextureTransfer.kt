@@ -13,6 +13,7 @@ internal class RawFloatTextureTransfer(private val layout: Layout = Layout.FLOAT
     enum class Layout(val bytesPerPixel: Int, val pixelType: Int) {
         FLOAT(16, GLES30.GL_FLOAT),
         HALF(8, GLES30.GL_HALF_FLOAT),
+        RGBA8(4, GLES30.GL_UNSIGNED_BYTE),
     }
 
     data class ReadTiming(val submitMs: Double, val mapMs: Double)
@@ -83,6 +84,9 @@ internal class RawFloatTextureTransfer(private val layout: Layout = Layout.FLOAT
         } else 0
         // Compute packing stays in the producer's queue; map is the only required CPU wait.
         // Retain the separate upstream timing only for the synchronous framebuffer fallback.
+        if (layout == Layout.RGBA8 && stripeRows == 0) {
+            throw BufferUnavailableException("Compact SDR requires SSBO packing")
+        }
         val upstreamWaitMs = if (stripeRows == 0) {
             GlesGpuCompletion.awaitSubmittedWork("MGC float $label", checkGlError = ::checkGl)
         } else 0L
@@ -172,6 +176,7 @@ internal class RawFloatTextureTransfer(private val layout: Layout = Layout.FLOAT
 
     /** The destination uses immutable RGBA16F storage for write-only image access. */
     fun upload(texture: Int, width: Int, height: Int) {
+        require(layout != Layout.RGBA8) { "Compact SDR transfer is read-only" }
         require(width > 0 && height > 0 && width.toLong() * height * layout.bytesPerPixel <= capacity)
         val start = System.nanoTime()
         val stripeRows = if (uploadProgram != 0) {
@@ -201,6 +206,7 @@ internal class RawFloatTextureTransfer(private val layout: Layout = Layout.FLOAT
             val uploaded = when (layout) {
                 Layout.FLOAT -> nativeUpload(buffer, texture, width, height)
                 Layout.HALF -> GlesPixelBufferTransfer.uploadRgba16fPboToTexture(buffer, texture, width, height)
+                Layout.RGBA8 -> error("Compact SDR transfer is read-only")
             }
             check(uploaded) { "Float PBO upload failed" }
         }
@@ -317,7 +323,12 @@ internal class RawFloatTextureTransfer(private val layout: Layout = Layout.FLOAT
             check(alignment[0] > 0) { "Invalid SSBO offset alignment: ${alignment[0]}" }
             ssboOffsetAlignment = alignment[0]
             program = RawGlesProgram.compileCompute(
-                if (layout == Layout.HALF) PACK_HALF else PACK, "Mgc${layout}Transfer")
+                when (layout) {
+                    Layout.HALF -> PACK_HALF
+                    Layout.FLOAT -> PACK
+                    Layout.RGBA8 -> PACK_RGBA8
+                }, "Mgc${layout}Transfer")
+            if (layout == Layout.RGBA8) return
             val imageUnits = IntArray(1)
             val computeImages = IntArray(1)
             GLES31.glGetIntegerv(GLES31.GL_MAX_IMAGE_UNITS, imageUnits, 0)
@@ -402,6 +413,25 @@ internal class RawFloatTextureTransfer(private val layout: Layout = Layout.FLOAT
         """.trimIndent()
 
         // Two little-endian words per pixel retain the RGBA16F ABI without expanding to Float32.
+        // Final encoded SDR only; native RGBA byte order matches Android ARGB_8888.
+        internal val PACK_RGBA8 = """
+            #version 310 es
+            precision highp float;
+            precision highp int;
+            layout(local_size_x = 8, local_size_y = 8) in;
+            uniform highp sampler2D uInput;
+            uniform ivec2 uSize;
+            uniform int uRowOffset;
+            uniform int uRows;
+            layout(std430, binding = 0) writeonly buffer Pixels { uint pixels[]; };
+            void main() {
+                ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+                if (p.x >= uSize.x || p.y >= uRows) return;
+                vec4 value = texelFetch(uInput, p + ivec2(0, uRowOffset), 0);
+                pixels[p.y * uSize.x + p.x] = packUnorm4x8(clamp(value, 0.0, 1.0));
+            }
+        """.trimIndent()
+
         internal val PACK_HALF = """
             #version 310 es
             precision highp float;

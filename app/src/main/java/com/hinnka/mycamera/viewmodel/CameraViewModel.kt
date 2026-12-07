@@ -3369,12 +3369,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 cameraAngularRateRadPerSec = rate,
                 outputScale = outputScale.toDouble(),
             ) ?: return
+            val bounded = MotionAwareBurstPlanner.fitBudget(candidate, reference.frame.sensitivityIso,
+                reference.frame.exposureTimeNs, frames.size, iso.upper, RawBurstMemoryBudget.TARGET_MAX_FRAMES)
             PLog.i(TAG, "RAW motion candidate: shadow=true usableGyro=${usable.size}/${frames.size} " +
                 "rateRadSec=$rate focalPx=$focalPx estimatedUnstabilizedOutputPx=${candidate.estimatedBlurPx} " +
                 "baseNs=${reference.frame.exposureTimeNs} baseIso=${reference.frame.sensitivityIso} " +
                 "candidateNs=${candidate.exposureNs} candidateIso=${candidate.iso} " +
                 "exposureProductRatio=${candidate.exposureProductRatio} " +
                 "equalIntegrationFrames=${candidate.equalIntegrationFrames} " +
+                "budgetFrames=${bounded?.frameCount} budgetNs=${bounded?.exposureNs} budgetIso=${bounded?.iso} " +
+                "budgetIntegrationRatio=${bounded?.nominalIntegrationRatio} budgetBlurPx=${bounded?.estimatedBlurPx} " +
                 "currentCap=${MultiFrameConfig.MAX_FRAME_COUNT} targetCap=${RawBurstMemoryBudget.TARGET_MAX_FRAMES} " +
                 "subjectMotion=unknown oisResidual=unknown")
         } catch (error: Exception) {
