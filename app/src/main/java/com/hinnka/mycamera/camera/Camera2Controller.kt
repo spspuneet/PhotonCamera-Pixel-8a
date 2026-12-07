@@ -5,6 +5,7 @@ import com.hinnka.mycamera.video.VideoInputMode
 import com.hinnka.mycamera.video.VideoPipelineSettings
 import com.hinnka.mycamera.lut.SharedEisRgbFrameChannel
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.ColorSpace
 import android.graphics.ImageFormat
@@ -143,8 +144,7 @@ class Camera2Controller(private val context: Context) {
         private const val MAX_PENDING_RAW_PREVIEW_IMAGES = 2
         private const val RAW_ZSL_FALLBACK_FRAME_DURATION_NS = 1_000_000_000L / 30
         private const val RAW_ZSL_MAX_HISTORY_NS = 1_000_000_000L
-        // Conservative preview-cache budget includes possible lazy RAW16 expansion.
-        private const val RAW_ZSL_BYTE_BUDGET = 384L * 1024 * 1024
+        private const val RAW_ZSL_MEMORY_SAMPLE_MS = 500L
         private const val RAW_PREVIEW_FIRST_IMAGE_TIMEOUT_MS = 3_000L
         private const val RAW_PREVIEW_FALLBACK_RETRY_MS = 250L
         private const val RAW_CAPTURE_OUTPUT_RETRY_MS = 250L
@@ -500,6 +500,12 @@ class Camera2Controller(private val context: Context) {
         val historyNs = (rawZslCache.maxAgeNs +
             (requestedFrames - 1) * frameDurationNs.coerceAtMost(RAW_ZSL_MAX_HISTORY_NS))
             .coerceAtMost(RAW_ZSL_MAX_HISTORY_NS)
+        val byteLimit = resolveRawZslByteLimit(bufferBytes)
+        rawZslCache.trimToByteLimit(byteLimit)
+        if (bufferBytes > byteLimit) {
+            scheduleRawZslExpiry()
+            return
+        }
         rawZslCache.offer(
             RawZslFrameCache.Frame(
                 image = image.retain(),
@@ -512,9 +518,38 @@ class Camera2Controller(private val context: Context) {
             ),
             frameLimit = requestedFrames,
             retentionAgeNs = historyNs,
-            byteLimit = RAW_ZSL_BYTE_BUDGET,
+            byteLimit = byteLimit,
         )
         scheduleRawZslExpiry()
+    }
+
+    // Camera-handler-owned state; avoid an ActivityManager IPC for each preview frame.
+    private var rawZslMemorySampleMs = -1L
+    private var rawZslPressureLimit = RawBurstMemoryBudget.MAX_ZSL_BYTES
+    private val rawZslMemoryInfo = ActivityManager.MemoryInfo()
+
+    private fun resolveRawZslByteLimit(estimatedFrameBytes: Long): Long {
+        val now = SystemClock.elapsedRealtime()
+        if (rawZslMemorySampleMs < 0L || now - rawZslMemorySampleMs >= RAW_ZSL_MEMORY_SAMPLE_MS) {
+            rawZslMemorySampleMs = now
+            val manager = context.getSystemService(ActivityManager::class.java)
+            if (manager != null) {
+                try {
+                    manager.getMemoryInfo(rawZslMemoryInfo)
+                    rawZslPressureLimit = RawBurstMemoryBudget.pressureLimit(
+                        rawZslMemoryInfo.availMem, rawZslMemoryInfo.threshold, rawZslMemoryInfo.lowMemory,
+                    )
+                } catch (error: RuntimeException) {
+                    // If memory telemetry is unavailable, keep only a small speculative cache.
+                    rawZslPressureLimit = RawBurstMemoryBudget.MAX_ZSL_BYTES / 4
+                }
+            } else rawZslPressureLimit = RawBurstMemoryBudget.MAX_ZSL_BYTES / 4
+        }
+        // Exclude the current preview image and the normal pending-preview allowance.
+        // Reservations plus non-cache leases approximate captures that have not released their RAWs.
+        val outstandingFrames = (openImagesCount.get() + reservedImageCount() -
+            rawZslCache.size - MAX_PENDING_RAW_PREVIEW_IMAGES - 1).coerceAtLeast(0)
+        return RawBurstMemoryBudget.cacheLimit(rawZslPressureLimit, outstandingFrames, estimatedFrameBytes)
     }
 
     private fun scheduleRawZslExpiry() {
@@ -8660,7 +8695,11 @@ class Camera2Controller(private val context: Context) {
             cachedFrames.forEach(RawZslFrameCache.Frame::close)
             cachedFrames.clear()
         }
-        if (cachedFrames.isEmpty()) clearRawZslFrames()
+        // takeLatest transferred the selected leases; no remaining history belongs to this shot.
+        PLog.i(TAG, "RAW ZSL memory: selected=${cachedFrames.size} " +
+            "discarded=${rawZslCache.size} discardedBytes=${rawZslCache.bytes} " +
+            "pressureLimitBytes=$rawZslPressureLimit openImages=${openImagesCount.get()}")
+        clearRawZslFrames()
         val shot = reservePhotoCapture(state, reader, cachedFrames = cachedFrames)
         if (shot == null) {
             cachedFrames.forEach(RawZslFrameCache.Frame::close)

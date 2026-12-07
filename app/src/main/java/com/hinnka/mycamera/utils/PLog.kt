@@ -33,6 +33,7 @@ object PLog {
         val m = entry.message
         return m.startsWith("Burst metrics ") ||
             m.startsWith("RAW ZSL capture:") ||
+            m.startsWith("RAW ZSL memory:") ||
             m.startsWith("Capture reserved:") ||
             m.startsWith("Capture settings:") ||
             m.startsWith("RAW fusion result:") ||
@@ -46,7 +47,9 @@ object PLog {
             m.startsWith("MGC GLES RAW sharpness measurements") ||
             m.startsWith("MGC Spatial RGB baseFrame=") ||
             m.startsWith("MGC Sabre complete") ||
+            m.startsWith("MGC Sabre pre-normalize arena released") ||
             m.startsWith("MGC Sabre merge arena released") ||
+            m.startsWith("MGC Sabre resolve arena released") ||
             m.startsWith("MGC Spatial GPU LinearRaw ready") ||
             m.startsWith("RAW upload metrics") ||
             m.startsWith("RAW GPU handoff timing") ||

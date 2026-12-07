@@ -26,7 +26,14 @@ internal class RawZslFrameCache {
     private val frames = ArrayDeque<Retained>()
     private var retainedBytes = 0L
 
+    val size: Int get() = frames.size
+    val bytes: Long get() = retainedBytes
     val maxAgeNs = 200_000_000L
+
+    fun trimToByteLimit(byteLimit: Long) {
+        require(byteLimit >= 0L)
+        while (retainedBytes > byteLimit) evictOldest()
+    }
 
     val nextExpiryElapsedNs: Long?
         get() = frames.minOfOrNull(Retained::expiresElapsedNs)
@@ -35,8 +42,9 @@ internal class RawZslFrameCache {
     fun offer(frame: Frame, frameLimit: Int, retentionAgeNs: Long, byteLimit: Long): Boolean {
         var retained = false
         try {
-            require(frameLimit > 0 && retentionAgeNs > 0L && byteLimit > 0L)
+            require(frameLimit > 0 && retentionAgeNs > 0L && byteLimit >= 0L)
             expire(frame.arrivedElapsedNs)
+            trimToByteLimit(byteLimit)
             val bytes = frame.bufferBytes
             if (frame.timestampNs <= 0L || frame.arrivedElapsedNs < 0L || bytes <= 0L ||
                 frames.peekLast()?.let { frame.timestampNs <= it.frame.timestampNs } == true
