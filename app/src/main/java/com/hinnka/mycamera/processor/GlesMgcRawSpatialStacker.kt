@@ -2288,113 +2288,127 @@ internal class GlesMgcRawSpatialStacker(
             GlesGpuScheduler.yieldToUiRenderer()
 
             for (index in 1 until frames.size) {
-                val transientTextureStart = textures.size
                 val frameStartNs = System.nanoTime()
-                val frame = frames[index]
-                val exposureScale = (
-                    referenceExposure / validExposureProduct(frame.exposureProduct)
-                    ).toFloat().coerceIn(MIN_EXPOSURE_SCALE, MAX_EXPOSURE_SCALE)
-                val calibration = calibrationForFrame(frame, exposureScale, kernelTuning)
-                noiseFrames += MgcSabreMergedNoiseModel.Frame(
-                    calibration.cameraRgbReadNoise,
-                    calibration.cameraRgbShotNoise,
-                )
-                uploadRaw(images[index], currentRaw, "Sabre frame $index")
-                images[index].close()
-                renderSabreExtract(currentRaw, currentExtracted, extractedWidth, extractedHeight)
-                val noiseTexture = createSabreNoiseLut(referenceCalibration, calibration)
-                renderSabreGuideAndCovariance(
-                    extracted = currentExtracted,
-                    noiseTexture = noiseTexture,
-                    calibration = calibration,
-                    guide = currentGuide,
-                    covariance = currentCovariance,
-                    guideWidth = extractedWidth,
-                    guideHeight = extractedHeight,
-                    kernelParameters = sabreKernelParameters,
-                )
-                val currentGrayPyramid = buildGrayPyramid(currentRaw, calibration)
-                val alignment = alignPyramids(
-                    referenceGrayPyramid,
-                    currentGrayPyramid,
-                    referenceAlignmentProducts,
-                    frameIndex = index,
-                    finalTileSupport = MgcSabreAlignmentOffset.tileSupport(kernelTuning.referenceSnr),
-                )
-                val flow = createConvertedAlignment(alignment)
-                val unblockerWidth = ceilDiv(width, UNBLOCKER_FULLRES_TILE_SIZE * 2)
-                val unblockerHeight = ceilDiv(height, UNBLOCKER_FULLRES_TILE_SIZE * 2)
-                val unblocker = createTexture(
-                    unblockerWidth,
-                    unblockerHeight,
-                    GLES30.GL_R8,
-                    GLES30.GL_LINEAR,
-                )
-                renderUnblocker(
-                    currentRaw,
-                    calibration,
-                    unblocker,
-                    unblockerWidth,
-                    unblockerHeight,
-                )
-                val reverseWeight = createTexture(
-                    extractedWidth,
-                    extractedHeight,
-                    GLES30.GL_R8,
-                    GLES30.GL_LINEAR,
-                )
-                val pixelDifference = createTexture(
-                    extractedWidth,
-                    extractedHeight,
-                    GLES30.GL_R8,
-                    GLES30.GL_NEAREST,
-                )
-                renderSabreRejection(
-                    referenceGuide,
-                    currentGuide,
-                    flow,
-                    unblocker,
-                    noiseTexture,
-                    reverseWeight,
-                    pixelDifference,
-                    extractedWidth,
-                    extractedHeight,
-                )
-                val frameWeight = createTexture(
-                    coverageWidth,
-                    coverageHeight,
-                    GLES30.GL_R8,
-                    GLES30.GL_LINEAR,
-                )
-                renderDilation(reverseWeight, frameWeight)
-                renderSabreCoverage(
-                    frameWeight,
-                    accumulatedCoverage,
-                    coverageWidth,
-                    coverageHeight,
-                    accumulatedWeightScale,
-                )
-                renderSabreMerge(
-                    extracted = currentExtracted,
-                    flow = flow,
-                    covariance = currentCovariance,
-                    weight = frameWeight,
-                    calibration = calibration,
-                    accumulatedColor = accumulatedColor,
-                    accumulatedWeightsGb = accumulatedWeightsGb,
-                    extractedWidth = extractedWidth,
-                    extractedHeight = extractedHeight,
-                    useFrameWeight = true,
-                    kernelParameters = sabreKernelParameters,
-                )
-                PLog.i(
-                    SABRE_TAG,
-                    "MGC Sabre frame=$index/${frames.lastIndex} number=${frame.frameNumber} " +
-                        "exposureScale=$exposureScale submit=${elapsedMs(frameStartNs)}ms",
-                )
-                releaseTexturesFrom(transientTextureStart)
+                // Reuse the same frame scratch arena instead of allocating a new GPU
+                // backing store while earlier commands still reference deleted textures.
+                beginTemporalScratchFrame()
+                try {
+                    val frame = frames[index]
+                    val exposureScale = (
+                        referenceExposure / validExposureProduct(frame.exposureProduct)
+                        ).toFloat().coerceIn(MIN_EXPOSURE_SCALE, MAX_EXPOSURE_SCALE)
+                    val calibration = calibrationForFrame(frame, exposureScale, kernelTuning)
+                    noiseFrames += MgcSabreMergedNoiseModel.Frame(
+                        calibration.cameraRgbReadNoise,
+                        calibration.cameraRgbShotNoise,
+                    )
+                    uploadRaw(images[index], currentRaw, "Sabre frame $index")
+                    images[index].close()
+                    renderSabreExtract(currentRaw, currentExtracted, extractedWidth, extractedHeight)
+                    val noiseTexture = createSabreNoiseLut(referenceCalibration, calibration)
+                    renderSabreGuideAndCovariance(
+                        extracted = currentExtracted,
+                        noiseTexture = noiseTexture,
+                        calibration = calibration,
+                        guide = currentGuide,
+                        covariance = currentCovariance,
+                        guideWidth = extractedWidth,
+                        guideHeight = extractedHeight,
+                        kernelParameters = sabreKernelParameters,
+                    )
+                    val currentGrayPyramid = buildGrayPyramid(currentRaw, calibration)
+                    val alignment = alignPyramids(
+                        referenceGrayPyramid,
+                        currentGrayPyramid,
+                        referenceAlignmentProducts,
+                        frameIndex = index,
+                        finalTileSupport = MgcSabreAlignmentOffset.tileSupport(kernelTuning.referenceSnr),
+                    )
+                    val flow = createConvertedAlignment(alignment)
+                    val unblockerWidth = ceilDiv(width, UNBLOCKER_FULLRES_TILE_SIZE * 2)
+                    val unblockerHeight = ceilDiv(height, UNBLOCKER_FULLRES_TILE_SIZE * 2)
+                    val unblocker = createTexture(
+                        unblockerWidth,
+                        unblockerHeight,
+                        GLES30.GL_R8,
+                        GLES30.GL_LINEAR,
+                    )
+                    renderUnblocker(
+                        currentRaw,
+                        calibration,
+                        unblocker,
+                        unblockerWidth,
+                        unblockerHeight,
+                    )
+                    val reverseWeight = createTexture(
+                        extractedWidth,
+                        extractedHeight,
+                        GLES30.GL_R8,
+                        GLES30.GL_LINEAR,
+                    )
+                    val pixelDifference = createTexture(
+                        extractedWidth,
+                        extractedHeight,
+                        GLES30.GL_R8,
+                        GLES30.GL_NEAREST,
+                    )
+                    renderSabreRejection(
+                        referenceGuide,
+                        currentGuide,
+                        flow,
+                        unblocker,
+                        noiseTexture,
+                        reverseWeight,
+                        pixelDifference,
+                        extractedWidth,
+                        extractedHeight,
+                    )
+                    val frameWeight = createTexture(
+                        coverageWidth,
+                        coverageHeight,
+                        GLES30.GL_R8,
+                        GLES30.GL_LINEAR,
+                    )
+                    renderDilation(reverseWeight, frameWeight)
+                    renderSabreCoverage(
+                        frameWeight,
+                        accumulatedCoverage,
+                        coverageWidth,
+                        coverageHeight,
+                        accumulatedWeightScale,
+                    )
+                    renderSabreMerge(
+                        extracted = currentExtracted,
+                        flow = flow,
+                        covariance = currentCovariance,
+                        weight = frameWeight,
+                        calibration = calibration,
+                        accumulatedColor = accumulatedColor,
+                        accumulatedWeightsGb = accumulatedWeightsGb,
+                        extractedWidth = extractedWidth,
+                        extractedHeight = extractedHeight,
+                        useFrameWeight = true,
+                        kernelParameters = sabreKernelParameters,
+                    )
+                    PLog.i(
+                        SABRE_TAG,
+                        "MGC Sabre frame=$index/${frames.lastIndex} number=${frame.frameNumber} " +
+                            "exposureScale=$exposureScale submit=${elapsedMs(frameStartNs)}ms",
+                    )
+                } finally {
+                    endTemporalScratchFrame()
+                }
                 GlesGpuScheduler.yieldToUiRenderer()
             }
+
+            // No further RAW uploads, alignment or rejection: retire their backing stores
+            // before allocating the full-resolution dehomogenization scratch.
+            releaseSabrePhaseTextures(
+                intArrayOf(accumulatedColor, accumulatedWeightsGb, accumulatedCoverage),
+                "pre-normalize",
+            )
+            temporalScratchTextures.clearTracking()
+            endHotPixelSuppression()
 
             val mergedNoiseModel = MgcSabreMergedNoiseModel.merge(
                 noiseFrames,
@@ -2418,7 +2432,6 @@ internal class GlesMgcRawSpatialStacker(
                 alphaBias = 1f / frames.size.toFloat(),
             )
             releaseSabrePhaseTextures(accumulatedColor, "merge")
-            endHotPixelSuppression()
 
             val demosaicWhiteLevel = minOf(
                 (sensorWhiteLevel * sabreResolveRawScale).toInt(),
@@ -7931,11 +7944,19 @@ internal class GlesMgcRawSpatialStacker(
         }
     }
 
-    private fun releaseSabrePhaseTextures(retainedTexture: Int, phase: String) {
-        check(retainedTexture in textures) { "MGC Sabre $phase output texture is not owned" }
+    private fun releaseSabrePhaseTextures(retainedTexture: Int, phase: String) =
+        releaseSabrePhaseTextures(intArrayOf(retainedTexture), phase)
+
+    private fun releaseSabrePhaseTextures(retainedTextures: IntArray, phase: String) {
+        val retained = retainedTextures.toHashSet()
+        check(retained.all(textures::contains)) { "MGC Sabre $phase output texture is not owned" }
+        val waitMs = GlesGpuCompletion.awaitSubmittedWork(
+            label = "MGC Sabre $phase resource handoff",
+            checkGlError = ::checkGlError,
+        )
         detachRenderTargets()
         val beforeBytes = estimatedOwnedTextureBytes()
-        val toDelete = textures.filter { it != retainedTexture }.toIntArray()
+        val toDelete = textures.filterNot(retained::contains).toIntArray()
         val releasedBytes = estimatedTextureBytes(toDelete)
         if (toDelete.isNotEmpty()) {
             GLES30.glDeleteTextures(toDelete.size, toDelete, 0)
@@ -7949,7 +7970,7 @@ internal class GlesMgcRawSpatialStacker(
             SABRE_TAG,
             "MGC Sabre $phase arena released textures=${toDelete.size} " +
                 "releasedBytes=$releasedBytes retainedBytes=${estimatedOwnedTextureBytes()} " +
-                "beforeBytes=$beforeBytes",
+                "beforeBytes=$beforeBytes gpuWait=${waitMs}ms",
         )
     }
 
