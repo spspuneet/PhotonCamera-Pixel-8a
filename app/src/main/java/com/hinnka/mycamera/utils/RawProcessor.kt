@@ -716,6 +716,10 @@ object RawProcessor {
             ?: cameraStatsMetadataBase).copy(
             width = width,
             height = height,
+            // A full-field LinearRaw reconstruction can be finer than the original
+            // physical RAW crop; profile preparation must address the reconstructed grid.
+            activeArray = if (physicalRawCrop != null) Rect(0, 0, width, height)
+                else cameraStatsMetadataBase.activeArray,
             cfaPattern = resolvedCfaPattern,
             blackLevel = statsBlackLevel,
             whiteLevel = statsWhiteLevel,

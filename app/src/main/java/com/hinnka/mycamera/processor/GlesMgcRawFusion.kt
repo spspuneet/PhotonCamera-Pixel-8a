@@ -33,6 +33,7 @@ internal class GlesMgcRawFusion(
     private val useCurrentGlContext: Boolean,
     private val exportGpuLinearRgbSource: Boolean,
     private val gpuLinearRgbStorage: GpuLinearRgbStorage,
+    private val experimentalSabreFineGrid: Boolean = false,
 ) {
     private val width = sourceBounds.width()
     private val height = sourceBounds.height()
@@ -236,6 +237,7 @@ internal class GlesMgcRawFusion(
             useCurrentGlContext = useCurrentGlContext,
             exportGpuLinearRgbSource = exportGpuLinearRgbSource,
             gpuLinearRgbStorage = gpuLinearRgbStorage,
+            experimentalSabreFineGrid = experimentalSabreFineGrid,
         ).processFrames(frames)
 
     private fun strictExposureProduct(frame: RawStackFrame): Double? =

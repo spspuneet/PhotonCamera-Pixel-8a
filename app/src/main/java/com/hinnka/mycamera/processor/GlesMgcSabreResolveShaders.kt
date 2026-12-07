@@ -7,6 +7,26 @@ import com.hinnka.mycamera.processor.GlesMgcGreenDemosaicShaders.sabreOps
 
 /** Classic Sabre Resolve with a common white point for CFA color reconstruction. */
 internal object GlesMgcSabreResolveShaders {
+    /** Experimental finer-grid RGB resolve, no invented Bayer lattice on the output. */
+    val fineGridResolve = """
+        #version 300 es
+        precision highp float;
+        precision highp int;
+        uniform highp sampler2D uAccumulated;
+        uniform highp sampler2D uLensShading;
+        uniform vec3 uFinalGains;
+        layout(location = 0) out highp uvec4 oResolved;
+        void main() {
+            ivec2 p = ivec2(gl_FragCoord.xy);
+            vec2 uv = (vec2(p) + 0.5) / vec2(textureSize(uAccumulated, 0));
+            vec3 color = max(texelFetch(uAccumulated, p, 0).rgb, vec3(0.0));
+            vec4 shading = texture(uLensShading, uv);
+            vec3 camera = color * vec3(shading.r, 0.5 * (shading.g + shading.b), shading.a) * uFinalGains;
+            camera /= max(1.0, max(camera.r, max(camera.g, camera.b)));
+            oResolved = uvec4(uvec3(round(clamp(camera, 0.0, 1.0) * 65535.0)), 65535u);
+        }
+    """.trimIndent()
+
     /** Apply shading before integer interpolation so all CFA sites share calculation white. */
     val convertToInt = """
         ${header.prependIndent("        ").trimStart()}

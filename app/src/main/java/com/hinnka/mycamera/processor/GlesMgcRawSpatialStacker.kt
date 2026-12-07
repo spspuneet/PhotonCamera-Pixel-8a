@@ -77,6 +77,7 @@ internal class GlesMgcRawSpatialStacker(
     private val gpuLinearRgbStorage: GpuLinearRgbStorage = GpuLinearRgbStorage.RGBA16UI,
     private val processorPipeline: MgcRawProcessorPipeline = MgcRawProcessorPipeline.SPATIAL,
     private val cameraWhite: FloatArray? = null,
+    private val experimentalSabreFineGrid: Boolean = false,
 ) {
     private data class TextureLevel(
         val texture: Int,
@@ -335,8 +336,9 @@ internal class GlesMgcRawSpatialStacker(
     private val mergeWeightHeight = rejectionGeometry.mergeWeightHeight
     private val rejectionFilterWidth = rejectionGeometry.filterWidth
     private val rejectionFilterHeight = rejectionGeometry.filterHeight
-    private val outputWidth = width
-    private val outputHeight = height
+    private var outputWidth = width
+    private var outputHeight = height
+    private var sabreFineResolveProgram = 0
     // MergeRgbRaw16F16 is a native-grid merge: output coordinates are RAW coordinates and samples
     // outside the RAW extent use its mirror boundary. Display scaling belongs after
     // FinishRaw/GuidedUpsample.
@@ -2138,18 +2140,45 @@ internal class GlesMgcRawSpatialStacker(
                 GLES30.GL_RGB10_A2,
                 GLES30.GL_LINEAR,
             )
-            val accumulatedColor = createTexture(
-                width,
-                height,
-                GLES30.GL_RGBA16F,
-                GLES30.GL_NEAREST,
-            )
-            val accumulatedWeightsGb = createTexture(
-                width,
-                height,
-                GLES30.GL_RG16F,
-                GLES30.GL_NEAREST,
-            )
+            // Select and validate the experimental grid before consuming any camera buffers.
+            // If allocating or linking the new path fails, use the proven native path.
+            val maxTexture = IntArray(1)
+            GLES30.glGetIntegerv(GLES30.GL_MAX_TEXTURE_SIZE, maxTexture, 0)
+            val fineSize = if (experimentalSabreFineGrid && exportGpuLinearRgbSource)
+                SabreReconstructionGrid.dimensions(width, height, maxTexture[0]) else null
+            fun allocateAccumulators(): Pair<Int, Int> {
+                val color = createTexture(outputWidth, outputHeight, GLES30.GL_RGBA16F, GLES30.GL_NEAREST)
+                val weights = createTexture(outputWidth, outputHeight, GLES30.GL_RG16F, GLES30.GL_NEAREST)
+                clearRgbAccumulators(color, weights, outputWidth, outputHeight)
+                return color to weights
+            }
+            val arenaStart = textures.size
+            val accumulators = if (fineSize != null) {
+                try {
+                    outputWidth = fineSize.first
+                    outputHeight = fineSize.second
+                    sabreFineResolveProgram = linkProgram(GlesMgcSabreResolveShaders.fineGridResolve,
+                        "photon_sabre_fine_grid_resolve")
+                    val targets = allocateAccumulators()
+                    rgbOutputAssembler?.release()
+                    rgbOutputAssembler = createRgbOutputAssembler(imageWidth = outputWidth,
+                        imageHeight = outputHeight, exportFullSizeTexture = true)
+                    targets
+                } catch (error: Exception) {
+                    detachRenderTargets()
+                    releaseTexturesFrom(arenaStart)
+                    outputWidth = width
+                    outputHeight = height
+                    rgbOutputAssembler?.release()
+                    rgbOutputAssembler = createRgbOutputAssembler(imageWidth = width,
+                        imageHeight = height, exportFullSizeTexture = exportGpuLinearRgbSource)
+                    PLog.w(SABRE_TAG, "RAW MFSR grid allocation fallback: ${error.message}")
+                    allocateAccumulators()
+                }
+            } else allocateAccumulators()
+            val (accumulatedColor, accumulatedWeightsGb) = accumulators
+            PLog.i(SABRE_TAG, "RAW MFSR grid: sensor=${width}x$height reconstruction=${outputWidth}x$outputHeight " +
+                "scale=${outputWidth.toFloat() / width} fine=${outputWidth != width} frames=${frames.size}")
             val accumulatedCoverage = createTexture(
                 coverageWidth,
                 coverageHeight,
@@ -2397,7 +2426,7 @@ internal class GlesMgcRawSpatialStacker(
             )
                 .coerceAtLeast(1)
             val lensShadingTexture = createLensShadingTexture()
-            val fullOutput = MgcSpatialRgbRect(0, 0, width, height)
+            val fullOutput = MgcSpatialRgbRect(0, 0, outputWidth, outputHeight)
             val fullOutputTile = MgcSpatialRgbTile(index = 0, outputCore = fullOutput)
             val outputAssembler = checkNotNull(rgbOutputAssembler) {
                 "MGC Sabre output assembler is not initialized"
@@ -2405,15 +2434,26 @@ internal class GlesMgcRawSpatialStacker(
             outputAssembler.initStorage(listOf(fullOutputTile))
             val resolvedRgb = outputAssembler.normalizationTargetTexture()
             val resolveStartNs = System.nanoTime()
-            renderSabreResolve(
-                accumulatedColor = accumulatedColor,
-                lensShadingTexture = lensShadingTexture,
-                output = resolvedRgb,
-                demosaicBlendScale = sabreResolveParameters.demosaicBlendScale,
-                demosaicBlendBias = sabreResolveParameters.demosaicBlendBias,
-                demosaicQuantizationScale =
-                    demosaicWhiteLevel * sabreResolveParameters.demosaicExposureRatio,
-            )
+            if (outputWidth != width || outputHeight != height) {
+                // The accumulated grid is already RGB; applying native Bayer parity here
+                // would discard valid subpixel samples and introduce a synthetic CFA.
+                val program = sabreFineResolveProgram
+                GLES30.glUseProgram(program)
+                bindTexture(program, "uAccumulated", 0, accumulatedColor)
+                bindTexture(program, "uLensShading", 1, lensShadingTexture)
+                uniform3f(program, "uFinalGains", cameraDomainScale[0], cameraDomainScale[1], cameraDomainScale[2])
+                draw(program, outputWidth, outputHeight, intArrayOf(resolvedRgb))
+            } else {
+                renderSabreResolve(
+                    accumulatedColor = accumulatedColor,
+                    lensShadingTexture = lensShadingTexture,
+                    output = resolvedRgb,
+                    demosaicBlendScale = sabreResolveParameters.demosaicBlendScale,
+                    demosaicBlendBias = sabreResolveParameters.demosaicBlendBias,
+                    demosaicQuantizationScale =
+                        demosaicWhiteLevel * sabreResolveParameters.demosaicExposureRatio,
+                )
+            }
             PLog.i(
                 SABRE_TAG,
                 "MGC Sabre Resolve GPU submit=${elapsedMs(resolveStartNs)}ms",
@@ -2421,7 +2461,7 @@ internal class GlesMgcRawSpatialStacker(
             outputAssembler.markTileWritten(fullOutputTile)
             releaseSabrePhaseTextures(resolvedRgb, "resolve")
             if (!exportGpuLinearRgbSource) {
-                val outputBytes = width.toLong() * height * 3L * Short.SIZE_BYTES
+                val outputBytes = outputWidth.toLong() * outputHeight * 3L * Short.SIZE_BYTES
                 cpuOutput = LargeDirectBuffer.allocate(outputBytes, "MGC Sabre RGB16 output")
                     ?.order(ByteOrder.nativeOrder()) ?: error(
                     "Unable to allocate MGC Sabre RGB16 output",
@@ -3342,7 +3382,7 @@ internal class GlesMgcRawSpatialStacker(
         bindTexture(program, "uCovariance", 2, covariance)
         bindTexture(program, "uRejection", 3, weight)
         uniform2i(program, "uExtractedSize", extractedWidth, extractedHeight)
-        uniform2i(program, "uOutputSize", width, height)
+        uniform2i(program, "uOutputSize", outputWidth, outputHeight)
         uniformFlowScaleOffset(program, flow)
         uniform4f(
             program,
@@ -3374,8 +3414,8 @@ internal class GlesMgcRawSpatialStacker(
             GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE)
             draw(
                 program,
-                width,
-                height,
+                outputWidth,
+                outputHeight,
                 intArrayOf(accumulatedColor, accumulatedWeightsGb),
                 preserveBlend = true,
             )
@@ -3391,7 +3431,7 @@ internal class GlesMgcRawSpatialStacker(
         coverageWidth: Int,
         coverageHeight: Int,
     ) {
-        clearRgbAccumulators(accumulatedColor, accumulatedWeightsGb, width, height)
+        clearRgbAccumulators(accumulatedColor, accumulatedWeightsGb, outputWidth, outputHeight)
         bindRenderTargets(intArrayOf(accumulatedCoverage), "MGC Sabre coverage clear")
         GLES30.glViewport(0, 0, coverageWidth, coverageHeight)
         GLES30.glClearBufferfv(GLES30.GL_COLOR, 0, floatArrayOf(0f, 0f, 0f, 0f), 0)
@@ -3405,10 +3445,10 @@ internal class GlesMgcRawSpatialStacker(
         alphaScale: Float,
         alphaBias: Float,
     ) {
-        val copiedRWeight = createTexture(width, height, GLES30.GL_R16F, GLES30.GL_NEAREST)
+        val copiedRWeight = createTexture(outputWidth, outputHeight, GLES30.GL_R16F, GLES30.GL_NEAREST)
         GLES30.glUseProgram(sabreCopyAlphaProgram)
         bindTexture(sabreCopyAlphaProgram, "uSource", 0, accumulatedColor)
-        draw(sabreCopyAlphaProgram, width, height, intArrayOf(copiedRWeight))
+        draw(sabreCopyAlphaProgram, outputWidth, outputHeight, intArrayOf(copiedRWeight))
 
         val program = sabreDehomogenizeProgram
         GLES30.glUseProgram(program)
@@ -3428,8 +3468,8 @@ internal class GlesMgcRawSpatialStacker(
             )
             draw(
                 program,
-                width,
-                height,
+                outputWidth,
+                outputHeight,
                 intArrayOf(accumulatedColor),
                 preserveBlend = true,
             )

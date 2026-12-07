@@ -52,6 +52,7 @@ import com.hinnka.mycamera.processor.RawBurstCapture
 import com.hinnka.mycamera.raw.RawNoiseProfileManager
 import com.hinnka.mycamera.processor.RawStackBufferLayout
 import com.hinnka.mycamera.processor.RawStackFrame
+import com.hinnka.mycamera.processor.SabreReconstructionGrid
 import com.hinnka.mycamera.processor.YuvHdrStackFrame
 import com.hinnka.mycamera.processor.YuvHdrStackFrameRole
 import com.hinnka.mycamera.raw.DngEmbeddedProfile
@@ -4317,6 +4318,18 @@ object GalleryManager {
                 cameraId = metadata.cameraId,
                 rawMetadataCameraId = characteristics.associatedMetadataCameraId(),
             )
+            // Initially test only the Pixel 8a main full sensor in bright, neutral geometry.
+            // Preserve native-grid behavior for other sizes, zoom crops, RAISR and bracketed shots.
+            val fineGridRequested = Build.MODEL.equals("Pixel 8a", ignoreCase = true) &&
+                rawMaxMergeMethod == MgcMergeMethod.SABRE &&
+                rawMaxSpatialOutputMode == MgcSpatialOutputMode.RGB &&
+                rawStackOutputScale == 2f && !metadata.rawOutputUpscaleMode.isMgcRaisr &&
+                stackCfaPattern in 0..3 && physicalRawCrop.width == 4624 && physicalRawCrop.height == 3472 &&
+                captureProcessingBounds == physicalRawCrop.outputBounds &&
+                effectiveRawStackFrames.size >= 8 && effectiveRawStackFrames.all {
+                    it.role == com.hinnka.mycamera.processor.RawBurstFrameRole.NORMAL &&
+                        it.sensitivityIso in 1..200 && it.exposureTimeNs in 1L..16_666_667L
+                }
             val rawStackResult = processor.runStackingOnGlContext {
                 MultiFrameStacker.processBurstRaw(
                     frames = effectiveRawStackFrames,
@@ -4338,13 +4351,17 @@ object GalleryManager {
                     enableHdrFusion = rawMaxHdrFusionEnabled,
                     mergeMethod = rawMaxMergeMethod,
                     imagingTuning = imagingTuning,
+                    experimentalSabreFineGrid = fineGridRequested,
                 )
             }
 
             val finalStackResult = rawStackResult ?: return@withContext
+            val residualDisplayScale = SabreReconstructionGrid.residualScale(
+                rawStackOutputScale, physicalRawCrop.width, finalStackResult.width,
+            )
             DngCaptureDiagnostics.put("merge.mergedFrameCount", finalStackResult.mergedFrameCount)
             PLog.i(TAG, "RAW fusion result: inputFrames=${images.size} mergedFrames=${finalStackResult.mergedFrameCount} " +
-                "native=${finalStackResult.width}x${finalStackResult.height} displayScale=$rawStackOutputScale")
+                "sensor=${physicalRawCrop.width}x${physicalRawCrop.height} reconstruction=${finalStackResult.width}x${finalStackResult.height} displayScale=$residualDisplayScale requestedScale=$rawStackOutputScale")
             DngCaptureDiagnostics.put("merge.outputSize", "${finalStackResult.width}x${finalStackResult.height}")
             DngCaptureDiagnostics.put("merge.tuningSnr", finalStackResult.mgcDenoiseTuningSnr)
             DngCaptureDiagnostics.put("sharpen.referenceSnr", finalStackResult.mgcSharpenTuningSnr)
@@ -4505,7 +4522,7 @@ object GalleryManager {
                         RawDigitalZoomResampling.resolveCaptureProperties(
                             metadata.customProperties, physicalRawCrop, metadata.rawBlackBorderCrop,
                         ),
-                        rawStackOutputScale,
+                        residualDisplayScale,
                         metadata.rawOutputUpscaleMode,
                     ),
                     // These fields describe the processor-specific FinishRaw denoise already

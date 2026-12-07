@@ -36,6 +36,7 @@ object PLog {
             m.startsWith("Capture reserved:") ||
             m.startsWith("Capture settings:") ||
             m.startsWith("RAW fusion result:") ||
+            m.startsWith("RAW MFSR grid") ||
             m.startsWith("RAW burst plan:") ||
             m.startsWith("RAW motion candidate:") ||
             m.startsWith("RAW compact SDR") ||

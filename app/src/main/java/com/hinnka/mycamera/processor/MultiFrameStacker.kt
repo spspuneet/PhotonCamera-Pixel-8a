@@ -297,6 +297,7 @@ object MultiFrameStacker {
         gpuLinearRgbStorage: GpuLinearRgbStorage = GpuLinearRgbStorage.RGBA16UI,
         enableHdrFusion: Boolean = true,
         imagingTuning: PhotonImagingProfile = PhotonCoreImagingTuning.defaultProfile,
+        experimentalSabreFineGrid: Boolean = false,
     ): RawStackResult? {
         if (frames.isEmpty()) return null
         val images = frames.map { it.image }
@@ -346,6 +347,7 @@ object MultiFrameStacker {
             useCurrentGlContext = useCurrentGlContext,
             exportGpuLinearRgbSource = exportGpuLinearRgbSource,
             gpuLinearRgbStorage = gpuLinearRgbStorage,
+            experimentalSabreFineGrid = experimentalSabreFineGrid,
         ).processFrames(frames)
     }
 
