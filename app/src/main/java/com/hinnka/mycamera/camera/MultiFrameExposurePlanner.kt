@@ -46,6 +46,34 @@ internal object MultiFrameExposurePlanner {
         return targetIso to targetTime
     }
 
+    /**
+     * Handheld Ultra Night v1. Trade gain for real photon integration without raising
+     * the metered exposure product. Only dim scenes use the longer exposure; never
+     * extend past 100 ms or 2x the metered shutter. This is not a gyro/tripod classifier.
+     */
+    fun planUltraNight(
+        baseIso: Int,
+        baseExposureTimeNs: Long,
+        isoLower: Int,
+        isoUpper: Int,
+        exposureTimeLowerNs: Long,
+        exposureTimeUpperNs: Long,
+    ): Pair<Int, Long>? {
+        if (isoLower <= 0 || isoUpper < isoLower || exposureTimeLowerNs <= 0L ||
+            exposureTimeUpperNs < exposureTimeLowerNs ||
+            baseIso !in isoLower..isoUpper ||
+            baseExposureTimeNs !in exposureTimeLowerNs..exposureTimeUpperNs ||
+            baseIso < max(400, isoLower) || baseIso <= isoLower) return null
+        val shutterLimit = min(exposureTimeUpperNs,
+            min(100_000_000L, (baseExposureTimeNs.toDouble() * 2.0).roundToLong()))
+        if (shutterLimit <= baseExposureTimeNs) return null
+        val product = baseIso.toDouble() * baseExposureTimeNs
+        val targetIso = kotlin.math.ceil(product / shutterLimit).toInt().coerceIn(isoLower, isoUpper)
+        if (targetIso >= baseIso) return null
+        val targetTime = (product / targetIso).roundToLong().coerceIn(baseExposureTimeNs, shutterLimit)
+        return targetIso to targetTime
+    }
+
     fun planLongExposure(
         baseIso: Int,
         baseExposureTimeNs: Long,

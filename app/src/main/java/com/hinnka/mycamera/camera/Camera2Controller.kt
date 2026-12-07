@@ -8555,6 +8555,9 @@ class Camera2Controller(private val context: Context) {
 
     private fun canUseRawZsl(state: CameraState): Boolean =
         ultraHighResolutionAttempt == null && state.isProfessionalMode &&
+            // A metered ZSL anchor would lock Night to the shorter preview exposure.
+            // Auto Night deliberately collects a fresh, exposure-consistent burst.
+            !(state.photoSceneMode == PhotoSceneMode.NIGHT && state.isAutoExposure && !state.isLivePhotoEnabled) &&
             state.flashMode == CameraMetadata.FLASH_MODE_OFF &&
             !state.isHdrPlusBracketExposureEnabled &&
             !shouldApplyRawMinShutterLimit(state) &&
@@ -8668,6 +8671,13 @@ class Camera2Controller(private val context: Context) {
         if (currentState.currentCameraId != cameraId) return
         val tunedState = currentState.withRawTuningFrameCounts(rawTuningConfiguration)
         val state = if (tunedState.isProfessionalMode && !tunedState.ultraHighResolutionEnabled &&
+            !tunedState.useMultipleExposure && tunedState.photoSceneMode == PhotoSceneMode.NIGHT) {
+            // Night must actually stack even if multi-frame output was disabled in Photo.
+            // Default to the native grid when no output scale is configured.
+            tunedState.copy(multiFrameOutputScale = MultiFrameConfig.normalizeOutputScale(
+                requestedRawOutputScale ?: tunedState.multiFrameOutputScale ?: 1f,
+            ))
+        } else if (tunedState.isProfessionalMode && !tunedState.ultraHighResolutionEnabled &&
             !tunedState.useMultipleExposure && requestedRawOutputScale != null) {
             tunedState.copy(multiFrameOutputScale = MultiFrameConfig.normalizeOutputScale(requestedRawOutputScale))
         } else tunedState
@@ -9485,7 +9495,11 @@ class Camera2Controller(private val context: Context) {
                     if (baseIso != null && baseTime != null && baseIso > 0 && baseTime > 0L) {
                         val isoRange = currentState.getIsoRange()
                         val timeRange = currentState.getShutterSpeedRange()
-                        val plan = MultiFrameExposurePlanner.planLowerGain(
+                        val ultraNight = currentState.photoSceneMode == PhotoSceneMode.NIGHT
+                        val plan = if (ultraNight) MultiFrameExposurePlanner.planUltraNight(
+                            baseIso, baseTime, isoRange.lower, isoRange.upper,
+                            timeRange.lower, timeRange.upper,
+                        ) else MultiFrameExposurePlanner.planLowerGain(
                             baseIso, baseTime, isoRange.lower, isoRange.upper,
                             timeRange.lower, timeRange.upper,
                         )
@@ -9496,6 +9510,11 @@ class Camera2Controller(private val context: Context) {
                             set(CaptureRequest.SENSOR_EXPOSURE_TIME, plan.second)
                             applyPreservedPostRawBoostIfSupported(this, baseExposureResult)
                             PLog.i(TAG, "RAW lower gain: ISO=$baseIso/$baseTime -> ISO=${plan.first}/${plan.second}")
+                        }
+                        if (ultraNight) {
+                            PLog.i(TAG, "RAW Ultra Night: baseIso=$baseIso baseNs=$baseTime " +
+                                "plannedIso=${plan?.first ?: baseIso} plannedNs=${plan?.second ?: baseTime} " +
+                                "frames=${currentState.activeMultiFrameCount} fresh=${shot.freshFrameCount}")
                         }
                     }
                 }

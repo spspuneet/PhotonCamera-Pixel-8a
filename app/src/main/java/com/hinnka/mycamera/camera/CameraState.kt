@@ -477,7 +477,7 @@ data class CameraState(
             (hdrPlusFrameCountsByCameraId[currentCameraId]
                 ?: currentSensorSizeKey?.let(hdrPlusFrameCountsByCameraId::get)
                 ?: hdrPlusFrameCount).let { count ->
-                if (photoSceneMode == PhotoSceneMode.NIGHT) maxOf(count, 16) else count
+                if (photoSceneMode == PhotoSceneMode.NIGHT) MultiFrameConfig.MAX_FRAME_COUNT else count
             },
             bracketExposureEnabled = hdrPlusMergeMode.supportsBracketExposure &&
                 hdrPlusBracketExposureEnabled,
