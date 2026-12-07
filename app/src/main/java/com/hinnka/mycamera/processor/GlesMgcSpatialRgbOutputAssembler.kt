@@ -197,7 +197,8 @@ internal class GlesMgcSpatialRgbOutputAssembler(
         )
         ensureReadbackFramebuffer()
         val allocationStart = System.currentTimeMillis()
-        val scratchBytes = readbackTileWidth.toLong() * readbackTileHeight.toLong() * 8L
+        val scratchRows = SabreReconstructionGrid.scratchRows(readbackTileWidth, readbackTileHeight, 8)
+        val scratchBytes = readbackTileWidth.toLong() * scratchRows * 8L
         val scratch = LargeDirectBuffer.allocate(
             scratchBytes,
             "MGC Spatial RGB full-size readback",
@@ -226,34 +227,34 @@ internal class GlesMgcSpatialRgbOutputAssembler(
             }
             GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 8)
             tiles.forEach { tile ->
-                scratch.clear()
-                val readStart = System.currentTimeMillis()
-                GLES30.glReadPixels(
-                    tile.outputCore.left,
-                    tile.outputCore.top,
-                    tile.outputCore.width,
-                    tile.outputCore.height,
-                    GLES30.GL_RGBA_INTEGER,
-                    GLES30.GL_UNSIGNED_SHORT,
-                    scratch,
-                )
-                glReadMs += System.currentTimeMillis() - readStart
-                backend.checkGlError("Full-size MGC Spatial RGB read tile ${tile.index}")
-                val copyStart = System.currentTimeMillis()
-                check(
-                    DirectBufferPixelPacker.unpackRgba16TileToRgb16(
-                        source = scratch,
-                        sourceWidth = tile.outputCore.width,
-                        sourceHeight = tile.outputCore.height,
-                        destination = outputBuffer,
-                        destinationWidth = imageWidth,
-                        destinationHeight = imageHeight,
-                        destinationLeft = tile.outputCore.left,
-                        destinationTop = tile.outputCore.top,
-                    ),
-                ) { "Unable to pack full-size MGC Spatial RGB tile ${tile.index}" }
-                copyMs += System.currentTimeMillis() - copyStart
-                backend.yieldToUiRenderer()
+                var top = tile.outputCore.top
+                while (top < tile.outputCore.bottom) {
+                    val rows = minOf(scratchRows, tile.outputCore.bottom - top)
+                    scratch.clear()
+                    val readStart = System.currentTimeMillis()
+                    GLES30.glReadPixels(
+                        tile.outputCore.left, top, tile.outputCore.width, rows,
+                        GLES30.GL_RGBA_INTEGER, GLES30.GL_UNSIGNED_SHORT, scratch,
+                    )
+                    glReadMs += System.currentTimeMillis() - readStart
+                    backend.checkGlError("Full-size MGC Spatial RGB read tile ${tile.index} row $top")
+                    val copyStart = System.currentTimeMillis()
+                    check(
+                        DirectBufferPixelPacker.unpackRgba16TileToRgb16(
+                            source = scratch,
+                            sourceWidth = tile.outputCore.width,
+                            sourceHeight = rows,
+                            destination = outputBuffer,
+                            destinationWidth = imageWidth,
+                            destinationHeight = imageHeight,
+                            destinationLeft = tile.outputCore.left,
+                            destinationTop = top,
+                        ),
+                    ) { "Unable to pack full-size MGC Spatial RGB tile ${tile.index} row $top" }
+                    copyMs += System.currentTimeMillis() - copyStart
+                    top += rows
+                    backend.yieldToUiRenderer()
+                }
             }
         } finally {
             GLES30.glFramebufferTexture2D(

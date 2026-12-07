@@ -654,6 +654,46 @@ internal object GlesMgcRawSabreShaders {
         }
     """.trimIndent()
 
+    // The band copy uses local coordinates; the normalization pass writes global
+    // coordinates. Only the R-weight scratch is banded, not the accumulated image.
+    val copyAlphaBand = """
+        #version 300 es
+        precision highp float;
+        precision highp int;
+        precision highp sampler2D;
+        uniform sampler2D uSource;
+        uniform int uRowOffset;
+        layout(location = 0) out float oWeight;
+        void main() {
+            ivec2 p = ivec2(gl_FragCoord.xy) + ivec2(0, uRowOffset);
+            oWeight = texelFetch(uSource, p, 0).a;
+        }
+    """.trimIndent()
+
+    val dehomogenizeBand = """
+        #version 300 es
+        precision highp float;
+        precision highp int;
+        precision highp sampler2D;
+        uniform sampler2D uSourceWeightR;
+        uniform sampler2D uSourceWeightGb;
+        uniform sampler2D uSourceAlpha;
+        uniform int uRowOffset;
+        uniform float uAlphaScale;
+        uniform float uAlphaBias;
+        layout(location = 0) out vec4 oColor;
+        void main() {
+            ivec2 p = ivec2(gl_FragCoord.xy);
+            vec2 uv = gl_FragCoord.xy / vec2(textureSize(uSourceWeightGb, 0));
+            vec3 weights = vec3(
+                texelFetch(uSourceWeightR, p - ivec2(0, uRowOffset), 0).r,
+                texture(uSourceWeightGb, uv).rg
+            );
+            float targetAlpha = texture(uSourceAlpha, uv).r * uAlphaScale + uAlphaBias;
+            oColor = vec4(vec3(1.0) / max(weights, vec3(1.0e-7)), targetAlpha);
+        }
+    """.trimIndent()
+
     val dehomogenize = """
         #version 300 es
         precision highp float;

@@ -3458,38 +3458,43 @@ internal class GlesMgcRawSpatialStacker(
         alphaScale: Float,
         alphaBias: Float,
     ) {
-        val copiedRWeight = createTexture(outputWidth, outputHeight, GLES30.GL_R16F, GLES30.GL_NEAREST)
-        GLES30.glUseProgram(sabreCopyAlphaProgram)
-        bindTexture(sabreCopyAlphaProgram, "uSource", 0, accumulatedColor)
-        draw(sabreCopyAlphaProgram, outputWidth, outputHeight, intArrayOf(copiedRWeight))
-
+        val bandRows = SabreReconstructionGrid.scratchRows(outputWidth, outputHeight, 2)
+        val copiedRWeight = createTexture(outputWidth, bandRows, GLES30.GL_R16F, GLES30.GL_NEAREST)
         val program = sabreDehomogenizeProgram
-        GLES30.glUseProgram(program)
-        bindTexture(program, "uSourceWeightR", 0, copiedRWeight)
-        bindTexture(program, "uSourceWeightGb", 1, accumulatedWeightsGb)
-        bindTexture(program, "uSourceAlpha", 2, accumulatedCoverage)
-        uniform1f(program, "uAlphaScale", alphaScale)
-        uniform1f(program, "uAlphaBias", alphaBias)
-        GLES30.glEnable(GLES30.GL_BLEND)
+        var top = 0
         try {
-            GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
-            GLES30.glBlendFuncSeparate(
-                GLES30.GL_ZERO,
-                GLES30.GL_SRC_COLOR,
-                GLES30.GL_ONE,
-                GLES30.GL_ZERO,
-            )
-            draw(
-                program,
-                outputWidth,
-                outputHeight,
-                intArrayOf(accumulatedColor),
-                preserveBlend = true,
-            )
+            while (top < outputHeight) {
+                val rows = minOf(bandRows, outputHeight - top)
+                GLES30.glUseProgram(sabreCopyAlphaProgram)
+                bindTexture(sabreCopyAlphaProgram, "uSource", 0, accumulatedColor)
+                uniform1i(sabreCopyAlphaProgram, "uRowOffset", top)
+                draw(sabreCopyAlphaProgram, outputWidth, rows, intArrayOf(copiedRWeight))
+
+                GLES30.glUseProgram(program)
+                bindTexture(program, "uSourceWeightR", 0, copiedRWeight)
+                bindTexture(program, "uSourceWeightGb", 1, accumulatedWeightsGb)
+                bindTexture(program, "uSourceAlpha", 2, accumulatedCoverage)
+                uniform1i(program, "uRowOffset", top)
+                uniform1f(program, "uAlphaScale", alphaScale)
+                uniform1f(program, "uAlphaBias", alphaBias)
+                GLES30.glEnable(GLES30.GL_BLEND)
+                GLES30.glBlendEquation(GLES30.GL_FUNC_ADD)
+                GLES30.glBlendFuncSeparate(
+                    GLES30.GL_ZERO,
+                    GLES30.GL_SRC_COLOR,
+                    GLES30.GL_ONE,
+                    GLES30.GL_ZERO,
+                )
+                drawRegion(program, accumulatedColor, 0, top, outputWidth, rows, preserveBlend = true)
+                top += rows
+            }
         } finally {
             GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE)
             GLES30.glDisable(GLES30.GL_BLEND)
         }
+        PLog.i(SABRE_TAG, "MGC Sabre normalization bands: rows=$bandRows " +
+            "scratchBytes=${outputWidth.toLong() * bandRows * 2L} " +
+            "fullScratchBytes=${outputWidth.toLong() * outputHeight * 2L}")
     }
 
     private fun renderSabreResolve(
@@ -3648,11 +3653,11 @@ internal class GlesMgcRawSpatialStacker(
             "mgc_sabre_copy_mask",
         )
         sabreCopyAlphaProgram = linkProgram(
-            GlesMgcRawSabreShaders.copyAlpha,
+            GlesMgcRawSabreShaders.copyAlphaBand,
             "mgc_sabre_copy_alpha",
         )
         sabreDehomogenizeProgram = linkProgram(
-            GlesMgcRawSabreShaders.dehomogenize,
+            GlesMgcRawSabreShaders.dehomogenizeBand,
             "mgc_sabre_dehomogenize",
         )
         sabreResolveConvertProgram = linkProgram(
@@ -8156,6 +8161,7 @@ internal class GlesMgcRawSpatialStacker(
         viewportTop: Int,
         viewportWidth: Int,
         viewportHeight: Int,
+        preserveBlend: Boolean = false,
     ) {
         bindRenderTargets(intArrayOf(target), "program $program region")
         GLES30.glViewport(
@@ -8164,7 +8170,7 @@ internal class GlesMgcRawSpatialStacker(
             viewportWidth,
             viewportHeight,
         )
-        GLES30.glDisable(GLES30.GL_BLEND)
+        if (!preserveBlend) GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glUseProgram(program)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)

@@ -6,6 +6,19 @@ import org.junit.Test
 import com.hinnka.mycamera.camera.MultiFrameConfig
 
 class SabreReconstructionGridTest {
+    @Test fun scratchBandsStayWithinBudgetAtPixelResolutions() {
+        for ((w, h) in listOf(4624 to 3472, 5780 to 4340, 9248 to 6944, 18496 to 13888)) {
+            for (bpp in listOf(2, 8)) {
+                val rows = SabreReconstructionGrid.scratchRows(w, h, bpp)
+                org.junit.Assert.assertTrue(rows in 1..h)
+                org.junit.Assert.assertTrue(w.toLong() * rows * bpp <= SabreReconstructionGrid.SCRATCH_BUDGET_BYTES)
+                val covered = (0 until h step rows).sumOf { minOf(rows, h - it) }
+                assertEquals(h, covered)
+            }
+        }
+        assertEquals(10, SabreReconstructionGrid.scratchRows(10, 10, 8))
+    }
+
     @Test fun boundedPixelGridPreservesFinalDimensions() {
         val (w, h) = checkNotNull(SabreReconstructionGrid.dimensions(4624, 3472, 16384))
         assertEquals(5780, w)
