@@ -120,8 +120,7 @@ data class RawStackResult(
      */
     val mgcDenoiseShotNoise: FloatArray? = null,
     /**
-     * Exact process-local Q8 variance multiplier emitted by MGC Spatial and consumed before
-     * DNG write.
+     * Quarter-resolution Q8 variance multiplier emitted by the merge and consumed before DNG write.
      */
     val mgcSpatialStrengthMap: MgcSpatialStrengthMap? = null,
     /**
