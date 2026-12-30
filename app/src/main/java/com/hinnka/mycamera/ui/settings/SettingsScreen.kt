@@ -1961,42 +1961,6 @@ fun SettingsScreen(
                         )
 
                         SwitchSettingItem(
-                            title = stringResource(R.string.settings_separate_video_lut),
-                            description = stringResource(R.string.settings_separate_video_lut_description),
-                            checked = separateVideoLutEnabled,
-                            onCheckedChange = viewModel::setSeparateVideoLutEnabled,
-                            infoText = stringResource(R.string.settings_info_separate_video_lut)
-                        )
-
-                        if (separateVideoLutEnabled) {
-                            HorizontalDivider(
-                                color = Color.White.copy(alpha = 0.1f),
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-
-                            val effectiveVideoLutId = videoLutId
-                                ?: userPreferences.lutId
-                                ?: availableLuts.firstOrNull { it.isDefault }?.id
-                            val selectedVideoLutName = availableLuts
-                                .find { it.id == effectiveVideoLutId }
-                                ?.getName()
-                                ?: stringResource(R.string.none)
-                            NavigationSettingItem(
-                                title = stringResource(R.string.settings_video_lut),
-                                description = stringResource(
-                                    R.string.settings_video_lut_description,
-                                    selectedVideoLutName
-                                ),
-                                onClick = onVideoFilterManagementClick
-                            )
-                        }
-
-                        HorizontalDivider(
-                            color = Color.White.copy(alpha = 0.1f),
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
-
-                        SwitchSettingItem(
                             title = stringResource(R.string.settings_video_lock_lens),
                             description = stringResource(R.string.settings_video_lock_lens_description),
                             checked = videoLensLockEnabled,
@@ -2774,21 +2738,6 @@ fun SettingsScreen(
                             onAdjustmentEnd = ::commitRawSliderValues,
                             hncsFilmCurveMode = rawHncsFilmCurveMode,
                             onHncsFilmCurveModeChange = viewModel::setRawHncsFilmCurveMode,
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(24.dp))
-
-                    SettingsSection(
-                        title = stringResource(R.string.settings_baseline_raw_title),
-                        showTitle = false,
-                    ) {
-                        RawBaselineColorCorrectionSelector(
-                            selectedLutId = rawBaselineLutId,
-                            availableLuts = availableLuts,
-                            thumbnail = previewThumbnail,
-                            onSelectLut = viewModel::setRawBaselineLutId,
-                            onEditRecipe = { showRawBaselineRecipeEditor = true },
                         )
                     }
 
@@ -3686,7 +3635,6 @@ private fun SettingsCategoryOverview(
             description = listOf(
                 stringResource(R.string.settings_nr_level),
                 stringResource(R.string.settings_edge_level),
-                stringResource(R.string.settings_separate_video_lut),
                 stringResource(R.string.settings_video_lock_lens),
                 stringResource(R.string.settings_video_lock_white_balance),
                 stringResource(
@@ -3714,22 +3662,6 @@ private fun SettingsCategoryOverview(
             ).joinToString(" · "),
             infoText = stringResource(R.string.settings_info_photo_mode),
             onClick = { onPageSelected(SettingsPage.PHOTO_MODE) }
-        )
-
-        SettingsCategoryDivider()
-
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_professional_mode),
-            description = listOf(
-                stringResource(R.string.settings_professional_group_capture_processing),
-                stringResource(R.string.settings_professional_group_exposure_dr),
-                stringResource(R.string.settings_professional_group_image_quality),
-                stringResource(R.string.settings_raw_group_development),
-                stringResource(R.string.settings_raw_group_capture_output),
-                stringResource(R.string.settings_raw_group_sensor_correction),
-            ).joinToString(" · "),
-            infoText = stringResource(R.string.settings_info_professional_mode),
-            onClick = { onPageSelected(SettingsPage.PROFESSIONAL_MODE) }
         )
 
         SettingsCategoryDivider()
@@ -3787,19 +3719,6 @@ private fun SettingsCategoryOverview(
                 stringResource(R.string.settings_develop_animation)
             ).joinToString(" · "),
             onClick = { onPageSelected(SettingsPage.INTERFACE) }
-        )
-
-        SettingsCategoryDivider()
-
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_management),
-            description = listOf(
-                stringResource(R.string.settings_filter_management),
-                stringResource(R.string.settings_frame_management),
-                stringResource(R.string.settings_preset_management)
-            ).joinToString(" · "),
-            infoText = stringResource(R.string.settings_info_content_management),
-            onClick = { onPageSelected(SettingsPage.CONTENT_MANAGEMENT) }
         )
 
         SettingsCategoryDivider()

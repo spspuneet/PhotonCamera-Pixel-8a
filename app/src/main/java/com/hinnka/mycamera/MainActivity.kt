@@ -463,13 +463,7 @@ open class MainActivity : AppCompatActivity() {
         // The secure camera is reachable while locked, so it must not act on caller supplied routes.
         if (isSecureCamera) return
         intent ?: return
-        val lutImportUris = getExternalLutImportUris(intent)
-        if (lutImportUris.isNotEmpty()) {
-            val requestId = nextLutImportRequestId++
-            PLog.d("MainActivity", "External LUT import intent: action=${intent.action}, type=${intent.type}, count=${lutImportUris.size}, requestId=$requestId")
-            pendingLutImportRequest = PendingLutImportRequest(id = requestId, uris = lutImportUris)
-            pendingRoute = Routes.filterManagement()
-        } else if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
+        if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
             val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
             } else {

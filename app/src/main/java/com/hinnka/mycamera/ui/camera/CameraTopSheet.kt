@@ -282,17 +282,7 @@ fun CameraTopSheet(
                     Spacer(Modifier.height(8.dp))
 
                     QuickSettingGrid { itemModifier ->
-                        if (useRaw && isRawSupported && !isMonochromeMode) {
-                            QuickSettingButton(
-                                title = stringResource(R.string.settings_raw_color_engine),
-                                icon = AppIcons.ChevronRight,
-                                onClick = {
-                                    expandedMenu = null
-                                    showRenderingEngineSheet = true
-                                },
-                                modifier = itemModifier
-                            )
-                        } else if (!isMonochromeMode) {
+                        if (!useRaw && !isMonochromeMode) {
                             QuickSettingToggle(
                                 title = stringResource(R.string.settings_use_jpg_max),
                                 checked = useJpgMax && !ultraHighResolutionEnabled,
@@ -319,14 +309,6 @@ fun CameraTopSheet(
                             checked = photoPreviewStabilizationEnabled,
                             onCheckedChange = onPhotoPreviewStabilizationChange,
                             enabled = photoPreviewStabilizationAvailable,
-                            modifier = itemModifier
-                        )
-                        ToolboxQuickSetting(
-                            onToolboxClick = onToolboxClick,
-                            modifier = itemModifier
-                        )
-                        ContentManagementQuickSetting(
-                            onClick = { showContentManagementOptions = !showContentManagementOptions },
                             modifier = itemModifier
                         )
                     }
@@ -384,25 +366,9 @@ fun CameraTopSheet(
                             onCheckedChange = onLevelIndicatorChange,
                             modifier = itemModifier
                         )
-                        ContentManagementQuickSetting(
-                            onClick = { showContentManagementOptions = !showContentManagementOptions },
-                            modifier = itemModifier
-                        )
                     }
                 }
 
-                ContentManagementOptionsPanel(
-                    visible = showContentManagementOptions,
-                    onFilterManageClick = {
-                        handleContentManagementAction(onFilterManageClick)
-                    },
-                    onFrameManageClick = {
-                        handleContentManagementAction(onFrameManageClick)
-                    },
-                    onPresetManageClick = {
-                        handleContentManagementAction(onPresetManageClick)
-                    }
-                )
 
                 Row(
                     modifier = Modifier

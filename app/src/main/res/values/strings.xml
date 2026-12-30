@@ -1810,4 +1810,5 @@
     <string name="settings_app_icon_classic_silver">Silver</string>
     <string name="settings_app_icon_monochrome">Mono</string>
     <string name="settings_app_icon_film_amber">Film</string>
+    <string name="photo_upscale">SR 1.5×</string>
 </resources>

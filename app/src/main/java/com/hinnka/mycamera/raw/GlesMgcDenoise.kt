@@ -351,6 +351,7 @@ internal class GlesMgcDenoise {
                     strengthW = strengthW,
                     strengthH = strengthH,
                     params = lumaParams,
+                    laplacianAmount = lumaConfig?.laplacianAmount ?: 0f,
                 )
             }
             lumaEndNs = System.nanoTime()
@@ -567,6 +568,7 @@ internal class GlesMgcDenoise {
         strengthW: Int,
         strengthH: Int,
         params: MgcLumaNoiseModel.PyramidParams,
+        laplacianAmount: Float,
     ) {
         val w = IntArray(4)
         val h = IntArray(4)
@@ -629,6 +631,11 @@ internal class GlesMgcDenoise {
                     GLES30.glUniform2i(loc(p, "uInputMax"), lw - 1, lh - 1)
                     GLES30.glUniform2i(loc(p, "uCoarseMax"), w[level + 1] - 1, h[level + 1] - 1)
                     GLES30.glUniform1i(loc(p, "uIsLastLevel"), if (isLast) 1 else 0)
+                    bindTexture(p, "uLapStrengthMap", 4, strengthTex)
+                    GLES30.glUniform2i(loc(p, "uLapStrengthMax"), strengthW - 1, strengthH - 1)
+                    GLES30.glUniform1i(loc(p, "uLapShift"), shift)
+                    GLES30.glUniform1f(loc(p, "uLapAmount"), laplacianAmount * if (isLast) 0.75f else 1f)
+                    GLES30.glUniform2f(loc(p, "uLapNoise"), lp.branch1.readCoeff.toFloat(), lp.branch1.shotCoeff / 256f)
                 }
                 scratch.discard(inTex[level + 1])
                 scratch.discard(previousOutput)

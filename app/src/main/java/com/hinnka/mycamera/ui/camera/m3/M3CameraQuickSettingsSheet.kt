@@ -430,13 +430,6 @@ private fun M3QuickSettingsSheetContent(
             )
 
             if (isPhoto) {
-                if (!uiState.isMonochromeMode && uiState.useRaw && uiState.isRawSupported) {
-                    M3FullWidthActionTile(
-                        title = stringResource(R.string.settings_raw_color_engine),
-                        onClick = onOpenRenderingEngine
-                    )
-                }
-
                 M3QuickTileRow {
                     M3ExpressiveToggleCard(
                         title = stringResource(R.string.histogram),
@@ -546,76 +539,14 @@ private fun M3QuickSettingsSheetContent(
                 )
             }
 
-            // Library Row + Expandable Sub-panel
-            Column(modifier = Modifier.fillMaxWidth()) {
-                if (isPhoto) {
-                    M3QuickTileRow {
-                        M3ExpressiveActionCard(
-                            title = stringResource(R.string.toolbox_title),
-                            active = false,
-                            onClick = actions.onToolboxClick,
-                            modifier = Modifier.weight(1f)
-                        )
-                        M3ExpressiveActionCard(
-                            title = stringResource(R.string.quick_settings_library),
-                            active = showLibraryOptions,
-                            onClick = onToggleLibrary,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                } else {
-                    M3QuickTileRow {
-                        M3ExpressiveToggleCard(
-                            title = stringResource(R.string.settings_level_indicator),
-                            checked = uiState.showLevelIndicator,
-                            onCheckedChange = actions.onLevelIndicatorChange,
-                            modifier = Modifier.weight(1f)
-                        )
-                        M3ExpressiveActionCard(
-                            title = stringResource(R.string.quick_settings_library),
-                            active = showLibraryOptions,
-                            onClick = onToggleLibrary,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = showLibraryOptions,
-                    enter = expandVertically(InlineExpandSpec, expandFrom = Alignment.Top) + fadeIn(InlineFadeInSpec),
-                    exit = shrinkVertically(InlineShrinkSpec, shrinkTowards = Alignment.Top) + fadeOut(InlineFadeOutSpec)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = QuickGridGap),
-                        horizontalArrangement = Arrangement.spacedBy(QuickGridGap)
-                    ) {
-                        M3CompactSubActionPill(
-                            title = stringResource(R.string.quick_settings_luts),
-                            onClick = {
-                                onToggleLibrary()
-                                actions.onFilterManageClick()
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        M3CompactSubActionPill(
-                            title = stringResource(R.string.quick_settings_frames),
-                            onClick = {
-                                onToggleLibrary()
-                                actions.onFrameManageClick()
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                        M3CompactSubActionPill(
-                            title = stringResource(R.string.quick_settings_presets),
-                            onClick = {
-                                onToggleLibrary()
-                                actions.onPresetManageClick()
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+            if (!isPhoto) {
+                M3QuickTileRow {
+                    M3ExpressiveToggleCard(
+                        title = stringResource(R.string.settings_level_indicator),
+                        checked = uiState.showLevelIndicator,
+                        onCheckedChange = actions.onLevelIndicatorChange,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 

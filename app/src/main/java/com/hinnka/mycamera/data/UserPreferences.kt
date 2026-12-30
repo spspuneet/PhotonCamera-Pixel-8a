@@ -508,7 +508,7 @@ class UserPreferences internal constructor(
     }) { p, v -> p[K.GALLERY_EDIT_LOOK_MODE] = v.name }
 
     // 拍摄模式：RAW / JPG MAX / RAW MAX（含旧版本 key 推导）
-    private val storedUseRaw: Boolean by derived { p -> p[K.USE_RAW] ?: false }
+    private val storedUseRaw: Boolean by derived { p -> p[K.USE_RAW] ?: true }
     private val hasCurrentMaxPreferences: Boolean by derived { p -> p.contains(K.USE_JPG_MAX) || p.contains(K.USE_RAW_MAX) }
     private val legacyMultiFrameEnabled: Boolean by derived { p ->
         p[K.LEGACY_USE_MULTI_FRAME] == true || p[K.LEGACY_USE_SUPER_RESOLUTION] == true

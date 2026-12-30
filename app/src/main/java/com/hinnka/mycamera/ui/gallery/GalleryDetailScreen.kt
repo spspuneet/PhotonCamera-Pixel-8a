@@ -622,27 +622,6 @@ fun GalleryDetailScreen(
                         )
                     }
 
-                    if (currentPhoto?.isImage == true || currentPhoto?.isVideo == true) {
-                        GalleryGroupedActionButton(
-                            icon = Icons.Default.Edit,
-                            contentDescription = stringResource(R.string.edit),
-                            enabled = !isCurrentPhotoProcessing,
-                            isLoading = preparingEditPhotoId == currentPhoto.id,
-                            onClick = {
-                                viewModel.prepareCurrentPhotoForEdit(
-                                    index = pagerState.currentPage,
-                                    onReady = onEdit,
-                                    onFailure = {
-                                        Toast.makeText(
-                                            context,
-                                            R.string.gallery_prepare_edit_failed,
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                )
-                            }
-                        )
-                    }
 
                     GalleryGroupedActionButton(
                         icon = Icons.Default.Delete,

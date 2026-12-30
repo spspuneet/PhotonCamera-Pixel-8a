@@ -283,8 +283,7 @@ fun CameraScreen(
     val lutSwipeState = rememberLutSwipeState()
     val currentLutLook by viewModel.currentLutLook.collectAsState()
     val currentRecipeParams = currentLutLook.recipe
-    val canEditCurrentLut = !presetLookSelected && !currentLutLook.fromPreset &&
-        currentLutLook.id == currentLutId
+    val canEditCurrentLut = false
     val lutSelectorMode by viewModel.lutSelectorMode.collectAsState()
     val allPresets by viewModel.allPresets.collectAsState()
     val selectablePresets = remember(allPresets, state.isProfessionalMode) {
@@ -420,7 +419,7 @@ fun CameraScreen(
     var activePanel by remember { mutableStateOf(ActivePanel.NONE) }
     fun closeRecipeEditor() {
         discardTransientLookEdits()
-        activePanel = ActivePanel.FILTERS
+        activePanel = ActivePanel.NONE
     }
     LaunchedEffect(activePanel, canEditCurrentLut) {
         if (activePanel == ActivePanel.EDIT && !canEditCurrentLut) closeRecipeEditor()
@@ -463,11 +462,7 @@ fun CameraScreen(
     ) {
         mutableStateOf(false)
     }
-    val isProShootingMode = state.captureMode != CaptureMode.VIDEO &&
-        !(state.captureMode == CaptureMode.PORTRAIT && CaptureMode.PORTRAIT.isAvailable) &&
-        !state.ultraHighResolutionEnabled &&
-        !state.monochromeModeEnabled &&
-        state.isProfessionalMode
+    val isProShootingMode = false
     var showClassicControlsSheet by remember(
         state.captureMode,
         state.useRaw,
@@ -849,7 +844,7 @@ fun CameraScreen(
         }
         val targetUseRaw = when (mode) {
             CameraShootingMode.PROFESSIONAL -> true
-            CameraShootingMode.PHOTO,
+            CameraShootingMode.PHOTO -> state.isRawSupported
             CameraShootingMode.MONOCHROME,
             CameraShootingMode.PORTRAIT -> false
             CameraShootingMode.ULTRA_HIGH_RESOLUTION,
@@ -2827,6 +2822,7 @@ private fun Controls(
     shutterLift: Dp = 0.dp,
     modifier: Modifier = Modifier.fillMaxSize()
 ) {
+    val upscale by viewModel.rawMaxOutputScale.collectAsState()
     val captureButtonStyle by preferenceValue { it.captureButtonStyle }
     val captureButtonColor by preferenceValue { it.captureButtonColor }
     val captureButtonImagePath by preferenceValue { it.captureButtonImagePath }
@@ -2974,24 +2970,25 @@ private fun Controls(
                     }
                 }
 
+                val upscaleEnabled = !isProcessing && state.captureMode == CaptureMode.PHOTO &&
+                    state.isRawCaptureEnabled && !state.ultraHighResolutionEnabled && !state.isMonochromeMode
                 PhysicalButton(
-                    onClick = onFilterClick,
-                    enabled = !isProcessing,
+                    onClick = { viewModel.setPhotoUpscale(upscale <= 1f) },
+                    enabled = upscaleEnabled,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = filterEndInset)
                         .size(width = filterWidth, height = CameraControlsLayoutDefaults.SideButtonSize)
                         .autoRotate()
-                        .semantics { selected = isFilterPanelOpen },
+                        .semantics { selected = upscale > 1f },
                     shape = CircleShape
                 ) {
-                    Icon(
-                        imageVector = AppIcons.ColorFilters,
-                        contentDescription = stringResource(R.string.filters_panel),
-                        tint = (if (isFilterPanelOpen) AccentColor else Color.White).copy(
-                            alpha = if (isProcessing) 0.35f else 1f
+                    Text(
+                        text = stringResource(R.string.photo_upscale),
+                        color = (if (upscale > 1f) AccentColor else Color.White).copy(
+                            alpha = if (upscaleEnabled) 1f else 0.35f
                         ),
-                        modifier = Modifier.size(28.dp)
+                        fontSize = 12.sp
                     )
                 }
             }
@@ -3011,7 +3008,6 @@ private fun Controls(
                                 CameraShootingMode.PORTRAIT
                             state.ultraHighResolutionEnabled -> CameraShootingMode.ULTRA_HIGH_RESOLUTION
                             state.isMonochromeMode -> CameraShootingMode.MONOCHROME
-                            state.isProfessionalMode -> CameraShootingMode.PROFESSIONAL
                             else -> CameraShootingMode.PHOTO
                         },
                         professionalModeEnabled = state.isRawSupported,
@@ -3377,6 +3373,7 @@ private fun CaptureModeSwitcher(
     val modes = remember(showUltraHighResolution) {
         CameraShootingMode.entries.filter { mode ->
             when (mode) {
+                CameraShootingMode.PROFESSIONAL -> false
                 CameraShootingMode.PORTRAIT -> CaptureMode.PORTRAIT.isAvailable
                 CameraShootingMode.ULTRA_HIGH_RESOLUTION -> showUltraHighResolution
                 else -> true

@@ -141,6 +141,11 @@ internal object GlesMgcLumaDenoiseShaders {
         uniform ivec2 uInputMax;
         uniform ivec2 uCoarseMax;
         uniform int uIsLastLevel;
+        uniform highp usampler2D uLapStrengthMap;
+        uniform ivec2 uLapStrengthMax;
+        uniform int uLapShift;
+        uniform float uLapAmount;
+        uniform vec2 uLapNoise;
         layout(location = 0) out ivec4 oOut;
 
         int sat16(int v) {
@@ -162,6 +167,10 @@ internal object GlesMgcLumaDenoiseShaders {
             int m4 = srhadd(m1, m3);
             int m5 = srhadd(m2, m4);
             return shadd(a, m5);
+        }
+
+        int coarseOriginal(int cx, int cy) {
+            return texelFetch(uPrevInput, clamp(ivec2(cx, cy), ivec2(0), uCoarseMax), 0).r;
         }
 
         int coarseDiff(int cx, int cy) {
@@ -187,7 +196,26 @@ internal object GlesMgcLumaDenoiseShaders {
                 coarseDiff(gx, ny),
                 coarseDiff(nx, ny)
             );
-            oOut = ivec4(sat16(inVal + up), 0, 0, 0);
+            // L = Gaussian(level) - expand(Gaussian(level + 1)).
+            // Shrink small, noise-like coefficients; preserve strong edges and highlights.
+            int lapCorrection = 0;
+            if (uLapAmount > 0.0) {
+                int base = upsample9331(coarseOriginal(gx, gy), coarseOriginal(nx, gy),
+                                        coarseOriginal(gx, ny), coarseOriginal(nx, ny));
+                float band = float(inVal) - float(base);
+                ivec2 q = max(g, ivec2(0));
+                if (uLapShift >= 0) q = q >> uLapShift;
+                else q = q << (-uLapShift);
+                uvec3 st = texelFetch(uLapStrengthMap, min(q, uLapStrengthMax), 0).rgb;
+                float sigma = sqrt(max(0.0, (uLapNoise.x * float(st.b) +
+                    uLapNoise.y * max(float(base), 0.0) * float(st.g)) / 256.0));
+                if (sigma >= 1.0) {
+                    float keep = smoothstep(max(1.0, sigma * 0.7), max(2.0, sigma * 1.8), abs(band));
+                    float highlight = 1.0 - smoothstep(9000.0, 14000.0, float(inVal));
+                    lapCorrection = -int(round(band * (1.0 - keep) * uLapAmount * highlight));
+                }
+            }
+            oOut = ivec4(sat16(inVal + up + lapCorrection), 0, 0, 0);
         }
     """.trimIndent())
 

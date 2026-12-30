@@ -79,6 +79,7 @@ internal object MgcFullResolutionDenoise {
         val strength: FloatArray,
         val outlierDistance: FloatArray,
         val revertFactor: FloatArray,
+        val laplacianAmount: Float = 0f,
     )
 
     data class ChromaDenoiseConfig(
@@ -226,6 +227,9 @@ internal object MgcFullResolutionDenoise {
                 strength = lumaTuning.strength,
                 outlierDistance = lumaTuning.outlierDistance,
                 revertFactor = lumaTuning.revertFactor,
+                laplacianAmount = if (effectiveSnr.isFinite() && effectiveSnr > 0f) {
+                    ((45f - effectiveSnr) / 35f).coerceIn(0f, 1f) * finiteLumaScale.coerceIn(0f, 1f) * 0.35f
+                } else 0f,
             )
         } else null
 

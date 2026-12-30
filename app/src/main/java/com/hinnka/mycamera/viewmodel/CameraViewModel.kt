@@ -4861,30 +4861,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun resolveLookForMode(preferences: UserPreferences, mode: CaptureMode): CameraLookSelection? {
-        val lutManager = contentRepository.lutManager
-        val photoLutId = preferences.lutId?.takeIf { it == "none" || lutManager.getLutInfo(it) != null }
-        val videoLutId = preferences.videoLutId?.takeIf { it == "none" || lutManager.getLutInfo(it) != null }
-        val lutId = resolveLutIdForCaptureMode(
-            photoLutId = photoLutId,
-            videoLutId = videoLutId,
-            separateVideoLutEnabled = preferences.separateVideoLutEnabled,
-            captureMode = mode,
-            defaultLutId = lutManager.getAvailableLuts().firstOrNull { it.isDefault }?.id,
-        ) ?: return null
-        val presetRecipe = if (mode == CaptureMode.VIDEO && preferences.separateVideoLutEnabled && videoLutId != null) {
-            preferences.videoPresetRecipe
-        } else if (photoLutId != null) {
-            preferences.photoPresetRecipe
-        } else {
-            null
-        }
-        return CameraLookSelection(lutId, presetRecipe)
-    }
+    private fun resolveLookForMode(preferences: UserPreferences, mode: CaptureMode): CameraLookSelection =
+        CameraLookSelection.None
 
     private fun applyLut(request: CameraLookSelection): Job? {
         lutLoadJob?.cancel()
-        val selection = request.takeIf { canSelectLut(it.lutId) } ?: CameraLookSelection.None
+        val selection = CameraLookSelection.None
         val lutId = selection.lutId
         val presetRecipe = selection.presetRecipe
         _lutLookSelection.value = selection
@@ -5340,6 +5322,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun setRawDemosaicAlgorithm(algorithm: RawDemosaicAlgorithm) {
         viewModelScope.launch {
             userPreferencesRepository.update { rawDemosaicAlgorithm = algorithm }
+        }
+    }
+
+    fun setPhotoUpscale(enabled: Boolean) {
+        userPreferencesRepository.updateAsync {
+            rawOutputUpscaleMode = RawOutputUpscaleMode.LANCZOS3
+            rawMaxOutputScale = if (enabled) 1.5f else 1f
         }
     }
 
@@ -6542,16 +6531,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             val isMonochromeStack = isRawStack && settings.state.isMonochromeMode
             val monochromeFilter = settings.state.monochromeOpticalFilter
             val monochromeToneStyle = settings.state.monochromeToneStyle
-            val rawUpscaleMode = if (isMonochromeStack) {
-                RawOutputUpscaleMode.LANCZOS3
-            } else {
-                settings.rawTuningSettings.rawOutputUpscaleMode
-            }
+            val rawUpscaleMode = RawOutputUpscaleMode.LANCZOS3
             val superResScale = when {
                 captureInfo.isUltraHighResolutionRaw -> 1f
                 isMonochromeStack -> 1f
                 isRawStack && settings.preferences.useRawMax ->
-                    settings.rawTuningSettings.rawMaxOutputScale
+                    MultiFrameConfig.normalizeOutputScale(settings.preferences.rawMaxOutputScale)
                 isRawStack -> 1f
                 else -> MultiFrameConfig.normalizeOutputScale(
                     userPrefs?.jpgMultiFrameDenoiseOutputScale

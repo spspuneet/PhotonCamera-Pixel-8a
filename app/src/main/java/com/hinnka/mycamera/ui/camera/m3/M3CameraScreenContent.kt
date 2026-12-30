@@ -228,11 +228,7 @@ internal fun M3CameraLayout(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isVideoMode = state.captureMode == CaptureMode.VIDEO
-    val isProShootingMode = state.captureMode != CaptureMode.VIDEO &&
-        !(state.captureMode == CaptureMode.PORTRAIT && CaptureMode.PORTRAIT.isAvailable) &&
-        !state.ultraHighResolutionEnabled &&
-        !state.monochromeModeEnabled &&
-        state.isProfessionalMode
+    val isProShootingMode = false
     val density = LocalDensity.current
 
     var showControlsSheet by remember(

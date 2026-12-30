@@ -208,44 +208,14 @@ class LutManager(private val context: Context) {
     fun getColorRecipeParams(
         lutId: String,
         target: BaselineColorCorrectionTarget? = null
-    ): Flow<ColorRecipeParams> {
-        return context.colorRecipeDataStore.data.map { preferences ->
-            readSavedColorRecipeParams(preferences, lutId, target) ?: ColorRecipeParams.DEFAULT
-        }
-    }
+    ): Flow<ColorRecipeParams> = kotlinx.coroutines.flow.flowOf(ColorRecipeParams.DEFAULT)
 
     /**
      * 初始化，扫描可用的 LUT 文件（包括内置和自定义）
      */
     fun initialize() {
-        val builtInLuts = LutParser.listAvailableLuts(context, BUILT_IN_LUT_FOLDER)
-        val customLuts = customImportManager.getCustomLuts()
-        val categoryOverrides = customImportManager.getCategoryOverrides()
-        val favoriteOverrides = customImportManager.getFavoriteOverrides()
-
-        // 合并列表并以 ID 去重，避免 ID 重复导致的 Jetpack Compose 主键重复崩溃
-        val allLuts = (customLuts + builtInLuts).distinctBy { it.id }
-
-        // 自定义 LUT 恢复用户分类，内置 LUT 使用目录配置中的分类。
-        availableLuts = allLuts.map { lut ->
-            val overriddenCategory = categoryOverrides[lut.id].takeUnless { lut.isBuiltIn }
-            val overriddenFavorite = favoriteOverrides[lut.id]
-            val encoding = if (lut.fileName.isBlank()) null else runCatching {
-                val input = if (lut.isBuiltIn) context.assets.open(lut.fileName)
-                    else java.io.File(lut.fileName).inputStream()
-                input.use(LutParser::readInputEncoding)
-            }.onFailure {
-                PLog.w(TAG, "Cannot read LUT input encoding: ${lut.id}", it)
-            }.getOrNull()
-            lut.copy(
-                category = overriddenCategory ?: lut.category,
-                isFavorite = overriddenFavorite ?: lut.isFavorite,
-                inputCurve = encoding?.first,
-                inputColorSpace = encoding?.second
-            )
-        }
-
-        PLog.d(TAG, "Found ${availableLuts.size} LUT files (${customLuts.size} custom, ${builtInLuts.size} built-in)")
+        availableLuts = emptyList()
+        clearCache()
     }
 
     /**
@@ -280,52 +250,7 @@ class LutManager(private val context: Context) {
         }
     }
 
-    fun loadLut(id: String): LutConfig? {
-        // 先从缓存查找
-        lutCache.get(id)?.let {
-            //PLog.d(TAG, "LUT loaded from cache: $id")
-            return it
-        }
-
-        PhotoColorMatch.parse(id)?.let { ref ->
-            return loadPhotoColorMatch(id, ref)
-        }
-
-        // 查找 LUT 信息
-        val lutInfo = getLutInfo(id) ?: run {
-//            PLog.w(TAG, "LUT not found: $id")
-            return null
-        }
-
-        // 从文件加载
-        return try {
-            val lutConfig = if (lutInfo.isBuiltIn) {
-                if (lutInfo.fileName.isBlank()) {
-                    return null
-                }
-                // 内置 LUT 从 assets 加载
-                LutParser.parseFromAssets(context, lutInfo.fileName)
-            } else {
-                // 自定义 LUT 从文件系统加载
-                java.io.File(lutInfo.fileName).inputStream().use { inputStream ->
-                    LutParser.parse(inputStream, lutInfo.getName())
-                }
-            }
-
-            if (lutConfig.isValid()) {
-                // 添加到缓存
-                lutCache.put(id, lutConfig)
-//                PLog.d(TAG, "LUT loaded: $id, size: ${lutConfig.size}")
-                lutConfig
-            } else {
-                PLog.e(TAG, "Invalid LUT data: $id")
-                null
-            }
-        } catch (e: Exception) {
-            PLog.w(TAG, "Failed to load LUT: $id", e)
-            null
-        }
-    }
+    fun loadLut(id: String): LutConfig? = null
 
     /**
      * 清除缓存中的特定 LUT
@@ -422,10 +347,7 @@ class LutManager(private val context: Context) {
     suspend fun loadSavedColorRecipeParams(
         lutId: String,
         target: BaselineColorCorrectionTarget? = null
-    ): ColorRecipeParams? {
-        val preferences = context.colorRecipeDataStore.data.firstOrNull() ?: return null
-        return readSavedColorRecipeParams(preferences, lutId, target)
-    }
+    ): ColorRecipeParams? = null
 
     /**
      * 重置指定 LUT 的色彩配方参数为默认值

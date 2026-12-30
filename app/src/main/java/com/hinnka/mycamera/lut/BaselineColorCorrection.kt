@@ -53,17 +53,7 @@ class ColorCorrectionPipelineResolver(
         baselineRecipeParams: ColorRecipeParams?,
         creativeLutId: String?,
         creativeRecipeParams: ColorRecipeParams?,
-    ): ResolvedColorCorrectionStack {
-        val baselineLayer = resolveLayer(baselineLutId, baselineRecipeParams)
-        val creativeLayer = resolveLayer(creativeLutId, creativeRecipeParams)
-        return ResolvedColorCorrectionStack(
-            target = target,
-            baselineLutId = baselineLutId,
-            creativeLutId = creativeLutId,
-            baselineLayer = baselineLayer,
-            creativeLayer = creativeLayer,
-        )
-    }
+    ): ResolvedColorCorrectionStack = ResolvedColorCorrectionStack(target = target)
 
     private suspend fun resolveLayer(
         lutId: String?,

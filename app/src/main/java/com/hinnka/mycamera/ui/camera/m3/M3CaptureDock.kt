@@ -165,6 +165,7 @@ internal fun M3CaptureDock(
     shutterLift: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
+    val upscale by viewModel.rawMaxOutputScale.collectAsState()
     val captureButtonStyle by preferenceValue { it.captureButtonStyle }
     val captureButtonColor by preferenceValue { it.captureButtonColor }
     val captureButtonImagePath by preferenceValue { it.captureButtonImagePath }
@@ -316,11 +317,12 @@ internal fun M3CaptureDock(
                     }
                 }
 
-                // Right: Borderless M3 Morphing Look Toggle
+                // RAW output upscale in the former look-button position.
                 M3LookToggleButton(
-                    isOpen = isFilterPanelOpen,
-                    enabled = !isProcessing,
-                    onClick = onFilterClick,
+                    isOpen = upscale > 1f,
+                    enabled = !isProcessing && state.captureMode == CaptureMode.PHOTO &&
+                        state.isRawCaptureEnabled && !state.ultraHighResolutionEnabled && !state.isMonochromeMode,
+                    onClick = { viewModel.setPhotoUpscale(upscale <= 1f) },
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = sideInset)
@@ -347,7 +349,6 @@ internal fun M3CaptureDock(
                                 CameraShootingMode.PORTRAIT
                             state.ultraHighResolutionEnabled -> CameraShootingMode.ULTRA_HIGH_RESOLUTION
                             state.isMonochromeMode -> CameraShootingMode.MONOCHROME
-                            state.isProfessionalMode -> CameraShootingMode.PROFESSIONAL
                             else -> CameraShootingMode.PHOTO
                         },
                         professionalModeEnabled = state.isRawSupported,
@@ -523,11 +524,10 @@ private fun M3LookToggleButton(
         contentColor = contentColor
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = AppIcons.ColorFilters,
-                contentDescription = stringResource(R.string.filters_panel),
-                tint = contentColor,
-                modifier = Modifier.size(24.dp)
+            Text(
+                text = stringResource(R.string.photo_upscale),
+                color = contentColor,
+                style = MaterialTheme.typography.labelSmall
             )
         }
     }
@@ -853,6 +853,7 @@ private fun M3CaptureModeSwitcher(
     val modes = remember(showUltraHighResolution) {
         CameraShootingMode.entries.filter { mode ->
             when (mode) {
+                CameraShootingMode.PROFESSIONAL -> false
                 CameraShootingMode.PORTRAIT -> CaptureMode.PORTRAIT.isAvailable
                 CameraShootingMode.ULTRA_HIGH_RESOLUTION -> showUltraHighResolution
                 else -> true
