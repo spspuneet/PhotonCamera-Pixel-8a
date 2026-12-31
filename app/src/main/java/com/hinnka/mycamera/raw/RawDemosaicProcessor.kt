@@ -4023,6 +4023,7 @@ class RawDemosaicProcessor {
                 bounds,
                 sourceTextureForOutput,
                 geometry = raisrNativeGeometry ?: outputGeometry,
+                photoDetailStrength = MgcFullResolutionDenoise.daylightDetailWeight(actualMetadata.iso),
             )
             PLog.d(TAG, "Output Pass took: ${System.currentTimeMillis() - outputStart}ms")
             if (raisrNativeGeometry == null) releaseSharpenFramebuffer()
@@ -4086,6 +4087,7 @@ class RawDemosaicProcessor {
                         bounds,
                         sourceTextureForOutput,
                         geometry = outputGeometry,
+                        photoDetailStrength = MgcFullResolutionDenoise.daylightDetailWeight(actualMetadata.iso),
                     )
                     fallbackRenderNs += System.nanoTime() - fallbackRenderStartNs
                     val fallback = readSdrPixels(finalWidth, finalHeight, "SDR Lanczos fallback")
@@ -4927,6 +4929,7 @@ class RawDemosaicProcessor {
                     sourceOriginX = working.left,
                     sourceOriginY = working.top,
                     sourceTextureId = sharpenTextureId,
+                    photoDetailStrength = MgcFullResolutionDenoise.daylightDetailWeight(config.metadata.iso),
                 )
                 val tileBitmap = readTilePixels(
                     width = scaledCore.width,
@@ -5468,6 +5471,7 @@ class RawDemosaicProcessor {
             lumaStrengthScale = lumaStrength,
             chromaStrengthScale = chromaStrength,
             observedStackNoise = observedStackNoise,
+            enhanceDetail = true,
         ) ?: return sourceTextureId
         val targetTextureId = ensureMgcDenoiseTarget(width, height)
         mgcDenoise.render(
@@ -8474,6 +8478,7 @@ class RawDemosaicProcessor {
         outputRegion: RawTileRect? = geometry?.fullRegion,
         sourceOriginX: Int = 0,
         sourceOriginY: Int = 0,
+        photoDetailStrength: Float = 0f,
     ) {
         checkNotNull(
             outputPass.render(
@@ -8492,6 +8497,7 @@ class RawDemosaicProcessor {
                     sourceOriginY = sourceOriginY,
                     targetWidth = outputRegion?.width ?: bounds.width(),
                     targetHeight = outputRegion?.height ?: bounds.height(),
+                    photoDetailStrength = photoDetailStrength,
                 ),
             ),
         ) { "RAW output pass failed" }

@@ -145,6 +145,8 @@ internal object GlesMgcLumaDenoiseShaders {
         uniform ivec2 uLapStrengthMax;
         uniform int uLapShift;
         uniform float uLapAmount;
+        uniform float uLapProtect;
+        uniform float uLapDetail;
         uniform vec2 uLapNoise;
         layout(location = 0) out ivec4 oOut;
 
@@ -199,7 +201,7 @@ internal object GlesMgcLumaDenoiseShaders {
             // L = Gaussian(level) - expand(Gaussian(level + 1)).
             // Shrink small, noise-like coefficients; preserve strong edges and highlights.
             int lapCorrection = 0;
-            if (uLapAmount > 0.0) {
+            if (uLapAmount > 0.0 || uLapDetail > 0.0) {
                 int a = coarseOriginal(gx, gy);
                 int b = coarseOriginal(nx, gy);
                 int c = coarseOriginal(gx, ny);
@@ -213,15 +215,27 @@ internal object GlesMgcLumaDenoiseShaders {
                 uvec3 st = texelFetch(uLapStrengthMap, min(q, uLapStrengthMax), 0).rgb;
                 float sigma = sqrt(max(0.0, (uLapNoise.x * float(st.b) +
                     uLapNoise.y * max(float(base), 0.0) * float(st.g)) / 256.0));
-                if (sigma >= 1.0) {
-                    // Noise-normalized firm threshold; coarse structure protects thin edges
-                    // that can otherwise resemble noise in the finest band.
-                    float keep = smoothstep(max(1.0, sigma * 0.85), max(2.0, sigma * 2.6), abs(band));
-                    float structure = smoothstep(sigma * 2.0, sigma * 5.0, localRange);
-                    float highlight = 1.0 - smoothstep(11000.0, 16000.0, float(inVal));
-                    float attenuation = (1.0 - keep) * (1.0 - 0.85 * structure) * uLapAmount * highlight;
-                    lapCorrection = -int(round(band * attenuation));
-                }
+                // The Q14 noise floor avoids treating quantization as genuine texture.
+                float light = smoothstep(180.0, 1800.0, float(base));
+                float highlight = 1.0 - smoothstep(11000.0, 16000.0, float(inVal));
+                float noise = max(sigma, 4.0);
+                float magnitude = abs(band);
+                float midtone = light * highlight;
+                float keep = smoothstep(max(1.0, sigma * 0.85), max(2.0, sigma * 2.6), magnitude);
+                float structure = smoothstep(noise * 2.0, noise * 5.0, localRange);
+                // Keep the original shadow denoising, but protect daylight fine detail.
+                float attenuation = sigma >= 1.0
+                    ? (1.0 - keep) * (1.0 - 0.85 * structure) * uLapAmount * highlight *
+                        (1.0 - 0.55 * uLapProtect * midtone)
+                    : 0.0;
+                // Enhance reliable Laplacian bands, not noise. Suppress very strong
+                // edges (relative to local luminance) to avoid bright/dark ringing.
+                float reliable = smoothstep(2.8 * noise, 5.5 * noise, magnitude);
+                float relative = max(magnitude, localRange * 0.5) / max(float(base), 512.0);
+                float edgeGate = 1.0 - smoothstep(0.18, 0.55, relative);
+                float detail = band * uLapDetail * reliable * midtone * edgeGate;
+                float maxDelta = min(144.0, max(float(base), 0.0) * 0.025);
+                lapCorrection = int(round(-band * attenuation + clamp(detail, -maxDelta, maxDelta)));
             }
             oOut = ivec4(sat16(inVal + up + lapCorrection), 0, 0, 0);
         }

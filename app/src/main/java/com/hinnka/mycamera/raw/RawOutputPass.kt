@@ -26,6 +26,7 @@ internal class RawOutputPass(
         val outputRegion: RawTileRect? = null,
         val sourceOriginX: Int = 0,
         val sourceOriginY: Int = 0,
+        val photoDetailStrength: Float = 0f,
     )
 
     data class Output(val textureId: Int, val width: Int, val height: Int)
@@ -109,6 +110,12 @@ internal class RawOutputPass(
             GLES30.glGetUniformLocation(activeProgram, "uPhotoContrast"),
             if (input.unclampedLinearOutput) 0f else 0.26f,
         )
+        GLES30.glUniform1f(
+            GLES30.glGetUniformLocation(activeProgram, "uPhotoDetail"),
+            if (!input.unclampedLinearOutput &&
+                input.geometry?.let { it.resample && it.cropToOutputResampleRate > 1.01f } == true
+            ) input.photoDetailStrength.coerceIn(0f, 1f) else 0f,
+        )
         bindLanczos(activeProgram, input)
         quad.draw(activeProgram)
         RawGlesProgram.logErrors("RawOutputPass.render")
@@ -135,6 +142,7 @@ internal class RawOutputPass(
         GLES30.glUniform1i(GLES30.glGetUniformLocation(activeProgram, "uResample"), 0)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(activeProgram, "uNativeGrid"), 1)
         GLES30.glUniform1f(GLES30.glGetUniformLocation(activeProgram, "uPhotoContrast"), 0f)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(activeProgram, "uPhotoDetail"), 0f)
         bindLanczos(activeProgram, null)
         quad.draw(activeProgram)
         RawGlesProgram.logErrors("RawOutputPass.copy")
@@ -227,6 +235,7 @@ internal class RawOutputPass(
             uniform sampler2D uTexture;
             uniform int uUnclampedLinearOutput;
             uniform float uPhotoContrast;
+            uniform float uPhotoDetail;
             uniform int uResample;
             uniform int uNativeGrid;
             uniform isampler2D uLanczosTable;
@@ -286,6 +295,29 @@ internal class RawOutputPass(
                 return total * (1.0 / 4096.0);
             }
 
+            const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+            float sampleLuma(vec2 uv) {
+                vec2 halfPixel = 0.5 / vec2(textureSize(uTexture, 0));
+                return dot(texture(uTexture, clamp(uv, halfPixel, vec2(1.0) - halfPixel)).rgb, LUMA);
+            }
+            // Add a bounded detail residual to the upscaled result, using the
+            // native-grid neighbourhood already inside the Lanczos tile halo.
+            float upscaleDetail(vec2 uv) {
+                vec2 p = 1.0 / vec2(textureSize(uTexture, 0));
+                float center = sampleLuma(uv);
+                float a = sampleLuma(uv + vec2(p.x, 0.0));
+                float b = sampleLuma(uv - vec2(p.x, 0.0));
+                float c = sampleLuma(uv + vec2(0.0, p.y));
+                float d = sampleLuma(uv - vec2(0.0, p.y));
+                float range = max(center, max(max(a,b), max(c,d))) - min(center, min(min(a,b), min(c,d)));
+                float residual = center - 0.25 * (a+b+c+d);
+                float gate = smoothstep(0.009, 0.035, range) *
+                    (1.0 - smoothstep(0.18, 0.38, range)) *
+                    smoothstep(0.06, 0.24, center) *
+                    (1.0 - smoothstep(0.78, 0.97, center));
+                return clamp(residual * 0.18 * gate * uPhotoDetail, -0.012, 0.012);
+            }
+
             void main() {
                 vec4 source = texture(uTexture, vTexCoord);
                 if (uNativeGrid != 0) {
@@ -307,13 +339,24 @@ internal class RawOutputPass(
                 // A common RGB gain retains hue; cap highlights before clipping.
                 if (uPhotoContrast > 0.0) {
                     vec3 rgb = clamp(source.rgb, 0.0, 1.0);
-                    float y = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-                    float tone = y + uPhotoContrast * 4.0 * y * (1.0 - y) * (y - 0.5);
+                    float y = dot(rgb, LUMA);
+                    float detail = uPhotoDetail > 0.0 ? upscaleDetail(vTexCoord) : 0.0;
+                    float tone = clamp(y + detail + uPhotoContrast * 4.0 * y * (1.0 - y) * (y - 0.5), 0.0, 1.0);
                     float gain = tone / max(y, 0.00001);
                     if (gain > 1.0) {
                         gain = min(gain, 1.0 / max(max(rgb.r, max(rgb.g, rgb.b)), 0.00001));
                     }
-                    source.rgb = clamp(rgb * gain, 0.0, 1.0);
+                    rgb = clamp(rgb * gain, 0.0, 1.0);
+                    // Modest vibrancy for muted midtones, with a per-channel gamut bound.
+                    float grey = dot(rgb, LUMA);
+                    vec3 chroma = rgb - vec3(grey);
+                    float spread = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
+                    float boost = 0.08 * (1.0 - smoothstep(0.20, 0.60, spread)) *
+                        smoothstep(0.06, 0.25, grey) * (1.0 - smoothstep(0.75, 0.96, grey));
+                    float positive = max(max(chroma.r, max(chroma.g, chroma.b)), 0.00001);
+                    float negative = max(-min(chroma.r, min(chroma.g, chroma.b)), 0.00001);
+                    float saturation = min(1.0 + boost, min((1.0-grey)/positive, grey/negative));
+                    source.rgb = clamp(vec3(grey) + chroma * max(1.0, saturation), 0.0, 1.0);
                 }
                 fragColor = source;
             }

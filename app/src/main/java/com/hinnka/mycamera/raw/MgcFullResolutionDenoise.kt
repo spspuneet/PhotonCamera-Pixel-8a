@@ -80,6 +80,8 @@ internal object MgcFullResolutionDenoise {
         val outlierDistance: FloatArray,
         val revertFactor: FloatArray,
         val laplacianAmount: Float = 0f,
+        val laplacianProtection: Float = 0f,
+        val laplacianDetail: Float = 0f,
     )
 
     data class ChromaDenoiseConfig(
@@ -124,6 +126,7 @@ internal object MgcFullResolutionDenoise {
         lumaStrengthScale: Float,
         chromaStrengthScale: Float,
         observedStackNoise: MgcRawStackNoiseObservation? = null,
+        enhanceDetail: Boolean = false,
     ): GpuDenoiseConfig? {
         val finiteLumaScale = DenoiseStrength.clamp(lumaStrengthScale)
         val finiteChromaScale = DenoiseStrength.clamp(chromaStrengthScale)
@@ -207,6 +210,11 @@ internal object MgcFullResolutionDenoise {
 
         val stackObservation = observedStackNoise.takeIf { useSabreModel }
         val effectiveSnr = stackObservation?.snr ?: tuningSnr
+        // ISO limits daylight enhancement; SNR supplies the capture-specific reliability.
+        val daylight = daylightDetailWeight(metadata.iso) *
+            (if (effectiveSnr.isFinite() && effectiveSnr > 0f) {
+                0.35f + 0.65f * effectiveSnr / (effectiveSnr + 12f)
+            } else 0f)
         val filterNoiseObservation = stackObservation.takeIf {
             coreTuning.noiseModel.stackDenoiseNoiseSource == PhotonStackDenoiseNoiseSource.OBSERVED
         }
@@ -224,10 +232,22 @@ internal object MgcFullResolutionDenoise {
             )
             LumaDenoiseConfig(
                 q14Noise = noise.withVarianceScale(filterNoiseVarianceScale),
-                strength = lumaTuning.strength,
+                // Keep the calibrated noise model and all coarse bands. Only relax fine luma
+                // filtering slightly on high-confidence daylight captures.
+                strength = FloatArray(lumaTuning.strength.size) { level ->
+                    lumaTuning.strength[level] * (1f - daylight * when (level) {
+                        0 -> 0.12f
+                        1 -> 0.06f
+                        else -> 0f
+                    })
+                },
                 outlierDistance = lumaTuning.outlierDistance,
                 revertFactor = lumaTuning.revertFactor,
                 laplacianAmount = laplacianStrength(effectiveSnr, effectiveLumaScale),
+                laplacianProtection = daylight,
+                // Default stack denoise can run before final development; enhance only once.
+                laplacianDetail = if (enhanceDetail) 0.22f * daylight *
+                    (effectiveLumaScale * 2f).coerceIn(0f, 1f) else 0f,
             )
         } else null
 
@@ -281,6 +301,9 @@ internal object MgcFullResolutionDenoise {
             denoiseExposureGain = exposureGain,
         )
     }
+
+    internal fun daylightDetailWeight(iso: Int): Float =
+        if (iso <= 0) 0f else (1f - (iso - 100f) / 700f).coerceIn(0f, 1f)
 
     private fun laplacianStrength(snr: Float, lumaScale: Float): Float {
         val normalizedSnr = if (snr.isFinite() && snr >= 0f) snr / 35f else 1f
