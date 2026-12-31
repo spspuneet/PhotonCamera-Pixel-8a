@@ -76,6 +76,13 @@ object MultiFrameConfig {
         }
     }
 
+    // Limit processing allocations on mobile GPUs; never enlarge above 64 MP.
+    fun boundedPhotoOutputScale(width: Int, height: Int, requested: Float): Float {
+        val pixels = width.coerceAtLeast(1).toDouble() * height.coerceAtLeast(1)
+        val memoryBound = kotlin.math.sqrt(64_000_000.0 / pixels).toFloat().coerceAtLeast(1f)
+        return normalizeOutputScale(requested).coerceAtMost(memoryBound)
+    }
+
     fun scaledRawOutputDimension(size: Int, outputScale: Float): Int {
         val normalizedScale = normalizeOutputScale(outputScale)
         val scaled = (size.coerceAtLeast(1).toFloat() * normalizedScale)

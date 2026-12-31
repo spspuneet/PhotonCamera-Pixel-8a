@@ -2823,6 +2823,10 @@ private fun Controls(
     modifier: Modifier = Modifier.fillMaxSize()
 ) {
     val upscale by viewModel.rawMaxOutputScale.collectAsState()
+    var showUpscaleSlider by remember { mutableStateOf(false) }
+    if (showUpscaleSlider && state.captureMode != CaptureMode.VIDEO) {
+        UpscaleSliderDialog(upscale, { showUpscaleSlider = false }, viewModel::setPhotoUpscaleScale)
+    }
     val captureButtonStyle by preferenceValue { it.captureButtonStyle }
     val captureButtonColor by preferenceValue { it.captureButtonColor }
     val captureButtonImagePath by preferenceValue { it.captureButtonImagePath }
@@ -2970,26 +2974,26 @@ private fun Controls(
                     }
                 }
 
-                val upscaleEnabled = !isProcessing && state.captureMode == CaptureMode.PHOTO &&
-                    state.isRawCaptureEnabled && !state.ultraHighResolutionEnabled && !state.isMonochromeMode
-                PhysicalButton(
-                    onClick = { viewModel.setPhotoUpscale(upscale <= 1f) },
-                    enabled = upscaleEnabled,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = filterEndInset)
-                        .size(width = filterWidth, height = CameraControlsLayoutDefaults.SideButtonSize)
-                        .autoRotate()
-                        .semantics { selected = upscale > 1f },
-                    shape = CircleShape
-                ) {
-                    Text(
-                        text = stringResource(R.string.photo_upscale),
-                        color = (if (upscale > 1f) AccentColor else Color.White).copy(
-                            alpha = if (upscaleEnabled) 1f else 0.35f
-                        ),
-                        fontSize = 12.sp
-                    )
+                if (state.captureMode != CaptureMode.VIDEO) {
+                    PhysicalButton(
+                        onClick = { showUpscaleSlider = true },
+                        enabled = !isProcessing,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = filterEndInset)
+                            .size(width = filterWidth, height = CameraControlsLayoutDefaults.SideButtonSize)
+                            .autoRotate()
+                            .semantics { selected = upscale > 1f },
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = upscaleLabel(upscale),
+                            color = (if (upscale > 1f) AccentColor else Color.White).copy(
+                                alpha = if (isProcessing) 0.35f else 1f
+                            ),
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             }
 

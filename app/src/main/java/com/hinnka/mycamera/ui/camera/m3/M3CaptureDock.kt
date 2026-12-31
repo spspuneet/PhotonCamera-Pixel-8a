@@ -102,6 +102,8 @@ import com.hinnka.mycamera.camera.CameraState
 import com.hinnka.mycamera.camera.PhotoCaptureProgress
 import com.hinnka.mycamera.data.CaptureButtonStyle
 import com.hinnka.mycamera.gallery.MediaData
+import com.hinnka.mycamera.ui.camera.UpscaleSliderDialog
+import com.hinnka.mycamera.ui.camera.upscaleLabel
 import com.hinnka.mycamera.ui.camera.CameraCaptureControlsLayout
 import com.hinnka.mycamera.ui.camera.CameraCapturePlacement
 import com.hinnka.mycamera.ui.camera.CameraShootingMode
@@ -166,6 +168,10 @@ internal fun M3CaptureDock(
     modifier: Modifier = Modifier
 ) {
     val upscale by viewModel.rawMaxOutputScale.collectAsState()
+    var showUpscaleSlider by remember { mutableStateOf(false) }
+    if (showUpscaleSlider && state.captureMode != CaptureMode.VIDEO) {
+        UpscaleSliderDialog(upscale, { showUpscaleSlider = false }, viewModel::setPhotoUpscaleScale)
+    }
     val captureButtonStyle by preferenceValue { it.captureButtonStyle }
     val captureButtonColor by preferenceValue { it.captureButtonColor }
     val captureButtonImagePath by preferenceValue { it.captureButtonImagePath }
@@ -317,18 +323,19 @@ internal fun M3CaptureDock(
                     }
                 }
 
-                // RAW output upscale in the former look-button position.
-                M3LookToggleButton(
-                    isOpen = upscale > 1f,
-                    enabled = !isProcessing && state.captureMode == CaptureMode.PHOTO &&
-                        state.isRawCaptureEnabled && !state.ultraHighResolutionEnabled && !state.isMonochromeMode,
-                    onClick = { viewModel.setPhotoUpscale(upscale <= 1f) },
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = sideInset)
-                        .size(width = sideWidth, height = M3SideActionSize)
-                        .autoRotate()
-                )
+                if (state.captureMode != CaptureMode.VIDEO) {
+                    M3LookToggleButton(
+                        isOpen = upscale > 1f,
+                        enabled = !isProcessing,
+                        label = upscaleLabel(upscale),
+                        onClick = { showUpscaleSlider = true },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = sideInset)
+                            .size(width = sideWidth, height = M3SideActionSize)
+                            .autoRotate()
+                    )
+                }
             }
 
             // Footer Slot 1: Open Scrollable M3 Mode Switcher (matches multi-mode scroll interaction)
@@ -491,6 +498,7 @@ private fun M3GalleryButton(
 private fun M3LookToggleButton(
     isOpen: Boolean,
     enabled: Boolean,
+    label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -525,7 +533,7 @@ private fun M3LookToggleButton(
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
-                text = stringResource(R.string.photo_upscale),
+                text = label,
                 color = contentColor,
                 style = MaterialTheme.typography.labelSmall
             )

@@ -1811,4 +1811,8 @@
     <string name="settings_app_icon_monochrome">Mono</string>
     <string name="settings_app_icon_film_amber">Film</string>
     <string name="photo_upscale">SR 1.5×</string>
+    <string name="photo_upscale_title">Photo upscale</string>
+    <string name="photo_upscale_value">Output scale: %1$s</string>
+    <string name="photo_upscale_help">1× keeps native size. Larger values increase output dimensions, not optical zoom. Large captures are limited to 64 MP.</string>
+    <string name="photo_upscale_apply">Apply</string>
 </resources>

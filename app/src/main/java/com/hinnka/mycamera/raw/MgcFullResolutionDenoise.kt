@@ -227,9 +227,7 @@ internal object MgcFullResolutionDenoise {
                 strength = lumaTuning.strength,
                 outlierDistance = lumaTuning.outlierDistance,
                 revertFactor = lumaTuning.revertFactor,
-                laplacianAmount = if (effectiveSnr.isFinite() && effectiveSnr > 0f) {
-                    ((45f - effectiveSnr) / 35f).coerceIn(0f, 1f) * finiteLumaScale.coerceIn(0f, 1f) * 0.35f
-                } else 0f,
+                laplacianAmount = laplacianStrength(effectiveSnr, effectiveLumaScale),
             )
         } else null
 
@@ -284,6 +282,11 @@ internal object MgcFullResolutionDenoise {
         )
     }
 
+    private fun laplacianStrength(snr: Float, lumaScale: Float): Float {
+        val normalizedSnr = if (snr.isFinite() && snr >= 0f) snr / 35f else 1f
+        return (0.70f / (1f + normalizedSnr * normalizedSnr)) * lumaScale.coerceIn(0f, 1f)
+    }
+
     /** Prepares parameters for unified GPU luma + chroma denoise on an ISP bitmap. */
     fun prepareBitmapGpuDenoiseConfig(
         fullWidth: Int,
@@ -330,6 +333,7 @@ internal object MgcFullResolutionDenoise {
                 strength = lumaTuning.strength,
                 outlierDistance = lumaTuning.outlierDistance,
                 revertFactor = lumaTuning.revertFactor,
+                laplacianAmount = laplacianStrength(tuningSnr, lumaScale * singleFrameTuning.lumaStrengthScale),
             )
         } else null
         val chromaConfig = if (chromaScale > 0f) {

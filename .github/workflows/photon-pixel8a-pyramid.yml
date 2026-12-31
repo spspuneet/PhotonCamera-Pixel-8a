@@ -35,6 +35,9 @@ jobs:
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" 'platforms;android-36' 'build-tools;36.0.0'
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" 'platform-tools' 'ndk;29.0.14206865' 'cmake;3.22.1'
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list_installed | grep -E 'platforms;android-36|build-tools;'
+      - name: Remove unused creative rendering assets
+        run: |
+          rm -rf app/src/main/assets/{canon,fotufilm,hncs,leica,lumix,oppo_master,spektrafilm}
       - name: Build independent debug APK
         run: |
           chmod +x gradlew

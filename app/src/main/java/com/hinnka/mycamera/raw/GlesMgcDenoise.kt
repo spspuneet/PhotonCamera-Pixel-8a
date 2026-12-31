@@ -634,7 +634,7 @@ internal class GlesMgcDenoise {
                     bindTexture(p, "uLapStrengthMap", 4, strengthTex)
                     GLES30.glUniform2i(loc(p, "uLapStrengthMax"), strengthW - 1, strengthH - 1)
                     GLES30.glUniform1i(loc(p, "uLapShift"), shift)
-                    GLES30.glUniform1f(loc(p, "uLapAmount"), laplacianAmount * if (isLast) 0.75f else 1f)
+                    GLES30.glUniform1f(loc(p, "uLapAmount"), laplacianAmount * when (level) { 0 -> 0.9f; 1 -> 1f; else -> 0.65f })
                     GLES30.glUniform2f(loc(p, "uLapNoise"), lp.branch1.readCoeff.toFloat(), lp.branch1.shotCoeff / 256f)
                 }
                 scratch.discard(inTex[level + 1])

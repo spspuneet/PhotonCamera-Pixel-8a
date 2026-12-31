@@ -200,8 +200,12 @@ internal object GlesMgcLumaDenoiseShaders {
             // Shrink small, noise-like coefficients; preserve strong edges and highlights.
             int lapCorrection = 0;
             if (uLapAmount > 0.0) {
-                int base = upsample9331(coarseOriginal(gx, gy), coarseOriginal(nx, gy),
-                                        coarseOriginal(gx, ny), coarseOriginal(nx, ny));
+                int a = coarseOriginal(gx, gy);
+                int b = coarseOriginal(nx, gy);
+                int c = coarseOriginal(gx, ny);
+                int d = coarseOriginal(nx, ny);
+                int base = upsample9331(a, b, c, d);
+                float localRange = float(max(max(a, b), max(c, d)) - min(min(a, b), min(c, d)));
                 float band = float(inVal) - float(base);
                 ivec2 q = max(g, ivec2(0));
                 if (uLapShift >= 0) q = q >> uLapShift;
@@ -210,9 +214,13 @@ internal object GlesMgcLumaDenoiseShaders {
                 float sigma = sqrt(max(0.0, (uLapNoise.x * float(st.b) +
                     uLapNoise.y * max(float(base), 0.0) * float(st.g)) / 256.0));
                 if (sigma >= 1.0) {
-                    float keep = smoothstep(max(1.0, sigma * 0.7), max(2.0, sigma * 1.8), abs(band));
-                    float highlight = 1.0 - smoothstep(9000.0, 14000.0, float(inVal));
-                    lapCorrection = -int(round(band * (1.0 - keep) * uLapAmount * highlight));
+                    // Noise-normalized firm threshold; coarse structure protects thin edges
+                    // that can otherwise resemble noise in the finest band.
+                    float keep = smoothstep(max(1.0, sigma * 0.85), max(2.0, sigma * 2.6), abs(band));
+                    float structure = smoothstep(sigma * 2.0, sigma * 5.0, localRange);
+                    float highlight = 1.0 - smoothstep(11000.0, 16000.0, float(inVal));
+                    float attenuation = (1.0 - keep) * (1.0 - 0.85 * structure) * uLapAmount * highlight;
+                    lapCorrection = -int(round(band * attenuation));
                 }
             }
             oOut = ivec4(sat16(inVal + up + lapCorrection), 0, 0, 0);

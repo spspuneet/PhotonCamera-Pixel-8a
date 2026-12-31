@@ -90,6 +90,7 @@ import com.hinnka.mycamera.raw.MonochromeConfig
 import com.hinnka.mycamera.raw.MonochromeOpticalFilter
 import com.hinnka.mycamera.raw.MonochromeToneStyle
 import com.hinnka.mycamera.raw.RawColorCalibrationMode
+import com.hinnka.mycamera.raw.RawOutputScaling
 import com.hinnka.mycamera.raw.RawOutputUpscaleMode
 import com.hinnka.mycamera.raw.HncsProfileManager
 import com.hinnka.mycamera.color.TransferCurve
@@ -1401,7 +1402,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun resolveCaptureRawRenderingEngine(userPrefs: UserPreferences?): RawRenderingEngine {
-        return userPrefs?.rawRenderingEngine ?: RawRenderingEngine.Standard
+        return RawRenderingEngine.Standard
     }
 
     private fun resolveCaptureRawToneMappingParameters(
@@ -3583,7 +3584,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     sharpeningValue,
                     noiseReductionValue,
                     chromaNoiseReductionValue,
-                    photoQualityValue
+                    photoQualityValue,
+                    outputScale = userPreferencesRepository.latest().rawMaxOutputScale
                 )
                 composedBitmap.recycle()
                 cancelMultipleExposureSession()
@@ -5325,10 +5327,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun setPhotoUpscale(enabled: Boolean) {
+    fun setPhotoUpscaleScale(scale: Float) {
+        val normalized = MultiFrameConfig.normalizeOutputScale(scale)
         userPreferencesRepository.updateAsync {
             rawOutputUpscaleMode = RawOutputUpscaleMode.LANCZOS3
-            rawMaxOutputScale = if (enabled) 1.5f else 1f
+            rawMaxOutputScale = normalized
+            jpgMultiFrameDenoiseOutputScale = normalized
         }
     }
 
@@ -6144,6 +6148,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 rawProcessingMetadataProperties(userPrefs, includeDemosaicAlgorithm = isRawCapture && !isMonochromeCapture),
                 captureExposureCompensationEv,
             )
+            val outputScale = MultiFrameConfig.boundedPhotoOutputScale(image.width, image.height, settings.preferences.rawMaxOutputScale)
             val mergedCustomProps = if (isMonochromeCapture) {
                 baseCustomProps + mapOf(
                     MonochromeConfig.CUSTOM_PROPERTY_FILTER to monochromeFilter.id,
@@ -6178,7 +6183,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 rawExposureCompensation = userPrefs?.rawExposureCompensation ?: 0f,
                 rawAutoExposure = effectiveRawAutoExposure,
                 rawMeteringMode = userPrefs?.meteringMode ?: MeteringMode.SYSTEM_DEFAULT,
-                customProperties = mergedCustomProps,
+                customProperties = if (isRawCapture) RawOutputScaling.write(mergedCustomProps, outputScale, RawOutputUpscaleMode.LANCZOS3) else mergedCustomProps,
                 rawHighlightsAdjustment = userPrefs?.rawHighlightsAdjustment ?: 0f,
                 rawShadowsAdjustment = userPrefs?.rawShadowsAdjustment ?: 0f,
                 rawBlackPointCorrection = userPrefs?.rawBlackPointCorrection ?: 0f,
@@ -6267,6 +6272,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     exportDngWithRawExport = settings.preferences.exportDngWithRawExport,
                     rawNoiseProfileId = settings.rawTuningSettings.rawNoiseProfileId,
                     imagingTuningJson = if (isRawCapture) settings.rawTuningImaging.json else null,
+                    outputScale = outputScale,
                 )
             }
             if (isRawCapture && !GalleryManager.hasPublishedOrPendingInternalPhoto(context, photoId)) return
@@ -6532,17 +6538,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             val monochromeFilter = settings.state.monochromeOpticalFilter
             val monochromeToneStyle = settings.state.monochromeToneStyle
             val rawUpscaleMode = RawOutputUpscaleMode.LANCZOS3
-            val superResScale = when {
-                captureInfo.isUltraHighResolutionRaw -> 1f
-                isMonochromeStack -> 1f
-                isRawStack && settings.preferences.useRawMax ->
-                    MultiFrameConfig.normalizeOutputScale(settings.preferences.rawMaxOutputScale)
-                isRawStack -> 1f
-                else -> MultiFrameConfig.normalizeOutputScale(
-                    userPrefs?.jpgMultiFrameDenoiseOutputScale
-                        ?: MultiFrameConfig.DEFAULT_SUPER_RESOLUTION_SCALE
-                )
-            }
+            val superResScale = MultiFrameConfig.boundedPhotoOutputScale(
+                images[0].width, images[0].height, settings.preferences.rawMaxOutputScale
+            )
             val useSuperRes = superResScale > MultiFrameConfig.MIN_OUTPUT_SCALE
             if (isRawStack) {
                 PLog.i(
@@ -6762,7 +6760,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             val photoQualityValue = settings.preferences.photoQuality
             val baseImage = orderedImages[HDR_BRACKET_ZERO_INDEX]
             val useSuperRes = false
-            val superResScale = 1.0f
+            val superResScale = MultiFrameConfig.boundedPhotoOutputScale(baseImage.width, baseImage.height, settings.preferences.rawMaxOutputScale)
             val captureMode = "jpg_max"
             val metadataCaptureInfo = captureInfo
             val metadata = buildPhotoMetadata(
@@ -6815,7 +6813,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                         sharpeningValue,
                         noiseReductionValue,
                         chromaNoiseReductionValue,
-                        photoQualityValue
+                        photoQualityValue,
+                        outputScale = superResScale
                     )
                     PLog.d(TAG, "HDR bracket image saved: $photoId, characteristics=${characteristics != null}, result=${captureResult != null}")
                 } catch (e: Exception) {

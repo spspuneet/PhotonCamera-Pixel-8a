@@ -3170,7 +3170,8 @@ object GalleryManager {
         sharpeningValue: Float,
         noiseReductionValue: Float,
         chromaNoiseReductionValue: Float,
-        photoQuality: Int = 95
+        photoQuality: Int = 95,
+        outputScale: Float = 1f,
     ) = withContext(Dispatchers.IO) {
         beginHdrWork(photoId)
         var previewBitmap: Bitmap? = null
@@ -3181,7 +3182,7 @@ object GalleryManager {
 
             deleteDeprecatedJxlStorage(photoDir)
 
-            val metadata = loadMetadata(context, photoId) ?: return@withContext
+            var metadata = loadMetadata(context, photoId) ?: return@withContext
 
             PLog.d(TAG, "saveYuvPhoto: ${metadata.width} ${metadata.height} ${metadata.colorSpace.name}")
 
@@ -3204,6 +3205,17 @@ object GalleryManager {
                 previewBitmap = mirroredPreview
             }
 
+            val originalPreview = checkNotNull(previewBitmap)
+            val scaledPreview = scaleStillBitmap(originalPreview, outputScale, photoProcessor)
+            if (scaledPreview !== originalPreview) {
+                previewBitmap = scaledPreview
+                originalPreview.recycle()
+            }
+            val actualPreview = checkNotNull(previewBitmap)
+            if (metadata.width != actualPreview.width || metadata.height != actualPreview.height) {
+                metadata = metadata.copy(width = actualPreview.width, height = actualPreview.height, cropRegion = null)
+                if (!saveMetadata(context, photoId, metadata)) return@withContext
+            }
             val originalFile = writeInternalOriginalPhoto(photoDir, checkNotNull(previewBitmap), photoQuality)
                 ?: return@withContext
             PLog.d(TAG, "saveYuvPhoto internal original saved=${originalFile.name}")
@@ -3889,6 +3901,7 @@ object GalleryManager {
         exportDngWithRawExport: Boolean = false,
         rawNoiseProfileId: String? = null,
         imagingTuningJson: String? = null,
+        outputScale: Float = 1f,
     ) {
         // 根据图像格式处理
         when (val format = image.format) {
@@ -3904,7 +3917,8 @@ object GalleryManager {
                     sharpeningValue,
                     noiseReductionValue,
                     chromaNoiseReductionValue,
-                    photoQuality
+                    photoQuality,
+                    outputScale
                 )
             }
 
@@ -3938,6 +3952,23 @@ object GalleryManager {
         }
     }
 
+    private fun scaleStillBitmap(input: Bitmap, requested: Float, photoProcessor: PhotoProcessor): Bitmap {
+        val scale = MultiFrameConfig.boundedPhotoOutputScale(input.width, input.height, requested)
+        if (scale <= 1f) return input
+        val width = MultiFrameConfig.scaledRawOutputDimension(input.width, scale)
+        val height = MultiFrameConfig.scaledRawOutputDimension(input.height, scale)
+        val output = Bitmap.createScaledBitmap(input, width, height, true)
+        // The gain map remains in its original normalized coordinate domain.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && output !== input) {
+            input.gainmap?.let { gainmap ->
+                val contents = gainmap.gainmapContents
+                val copy = contents.copy(contents.config ?: Bitmap.Config.ARGB_8888, false)
+                if (copy != null) output.gainmap = photoProcessor.copyGainmapWithContents(gainmap, copy)
+            }
+        }
+        return output
+    }
+
     suspend fun saveBitmapPhoto(
         context: Context,
         photoId: String,
@@ -3947,16 +3978,24 @@ object GalleryManager {
         sharpeningValue: Float,
         noiseReductionValue: Float,
         chromaNoiseReductionValue: Float,
-        photoQuality: Int = 95
+        photoQuality: Int = 95,
+        outputScale: Float = 1f,
     ) = withContext(Dispatchers.IO) {
+        var scaled: Bitmap? = null
         try {
             val photoDir = getPhotoDir(context, photoId)
             val photoFile = File(photoDir, PHOTO_FILE)
             val tempFile = File(photoDir, "temp.jpg")
-            val metadata = loadMetadata(context, photoId) ?: return@withContext
+            var metadata = loadMetadata(context, photoId) ?: return@withContext
+            val output = scaleStillBitmap(bitmap, outputScale, photoProcessor)
+            if (output !== bitmap) scaled = output
+            if (metadata.width != output.width || metadata.height != output.height) {
+                metadata = metadata.copy(width = output.width, height = output.height, cropRegion = null)
+                if (!saveMetadata(context, photoId, metadata)) return@withContext
+            }
 
             val jpegWritten = FileOutputStream(tempFile).use { outputStream ->
-                writeFinalJpeg(bitmap, outputStream, photoQuality)
+                writeFinalJpeg(output, outputStream, photoQuality)
             }
             if (!jpegWritten || !tempFile.renameTo(photoFile)) {
                 tempFile.delete()
@@ -3964,7 +4003,7 @@ object GalleryManager {
             }
             markProcessingPhotoDisplayReady(photoId, photoFile, metadata)
             if ((metadata.computationalAperture ?: 0f) > 0f) {
-                finishBokehCapture(context, photoId, metadata, bitmap, photoProcessor, shouldAutoSave, photoQuality)
+                finishBokehCapture(context, photoId, metadata, output, photoProcessor, shouldAutoSave, photoQuality)
                 return@withContext
             }
             buildDetailHdrCache(
@@ -3975,13 +4014,13 @@ object GalleryManager {
                 noiseReduction = noiseReductionValue,
                 chromaNoiseReduction = chromaNoiseReductionValue
             )
-            updateThumbnail(context, photoId, photoProcessor, metadata, bitmap)
+            updateThumbnail(context, photoId, photoProcessor, metadata, output)
 
             if (shouldAutoSave) {
                 exportPhoto(
                     context,
                     photoId,
-                    bitmap,
+                    output,
                     photoProcessor,
                     metadata,
                     sharpeningValue,
@@ -3992,6 +4031,8 @@ object GalleryManager {
             }
         } catch (e: Exception) {
             PLog.e(TAG, "Failed to save bitmap photo", e)
+        } finally {
+            scaled?.takeIf { !it.isRecycled }?.recycle()
         }
     }
 
