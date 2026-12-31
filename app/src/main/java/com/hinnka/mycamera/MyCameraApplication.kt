@@ -36,9 +36,7 @@ class MyCameraApplication : Application() {
         StartupTrace.measure("ContentRepository.initialize") {
             contentRepository.initialize()
         }
-        phantomService = StartupTrace.measure("PhantomService()") {
-            PhantomService(this)
-        }
+        clearLegacyCreativeShortcuts()
         recoverPrivateGalleryIndex()
 //        AppUpdateManager.startSilentUpdate(this)
 
@@ -48,25 +46,6 @@ class MyCameraApplication : Application() {
             userPreferencesRepository.userPreferences.map { it.rawColorCalibrationMode }
                 .distinctUntilChanged()
                 .collect { RawColorCalibrationPolicy.mode = it }
-        }
-        applicationScope.launch {
-            StartupTrace.measure("Application.first userPreferences load") {
-                userPreferencesRepository.userPreferences.first()
-            }
-            userPreferencesRepository.userPreferences.map { it.phantomMode }.distinctUntilChanged()
-                .collect { phantomMode ->
-                    StartupTrace.mark("Application.phantomMode collected", "phantomMode=$phantomMode")
-                    if (phantomMode) {
-                        phantomService.start()
-                    } else {
-                        PhantomPipPreviewCoordinator.requestStop(this@MyCameraApplication)
-                        phantomService.stop()
-                    }
-                    if (DeviceUtil.canShowPhantom) {
-                        updateShortcuts(phantomMode)
-                    }
-                    updateWidgets(this@MyCameraApplication)
-                }
         }
         StartupTrace.mark("Application.onCreate end")
     }
@@ -87,24 +66,12 @@ class MyCameraApplication : Application() {
         }
     }
 
-    private fun updateShortcuts(isActive: Boolean) {
-        val shortcutManager = getSystemService(android.content.pm.ShortcutManager::class.java)
-        val phantomShortcut = android.content.pm.ShortcutInfo.Builder(this, "phantom_toggle")
-            .setShortLabel(getString(if (isActive) R.string.close_ghost_mode else R.string.ghost_mode))
-            .setIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_camera))
-            .setIntent(Intent(this, PhantomShortcutActivity::class.java).apply {
-                action = Intent.ACTION_VIEW
-            })
-            .build()
-        val lutShortcut = android.content.pm.ShortcutInfo.Builder(this, "lut_manage")
-            .setShortLabel(getString(R.string.filter_management_title))
-            .setIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.auto_awesome_color))
-            .setIntent(Intent(this, MainActivity::class.java).apply {
-                action = Intent.ACTION_VIEW
-                putExtra("route", Routes.filterManagement())
-            })
-            .build()
-        shortcutManager.dynamicShortcuts = listOf(phantomShortcut, lutShortcut)
+    private fun clearLegacyCreativeShortcuts() {
+        runCatching {
+            val manager = getSystemService(android.content.pm.ShortcutManager::class.java)
+            manager?.removeAllDynamicShortcuts()
+            manager?.disableShortcuts(listOf("phantom_toggle", "lut_manage"))
+        }
     }
 
     companion object {
@@ -115,18 +82,6 @@ class MyCameraApplication : Application() {
         @SuppressLint("StaticFieldLeak")
         lateinit var phantomService: PhantomService
 
-        fun updateWidgets(context: Context) {
-            val appWidgetManager = android.appwidget.AppWidgetManager.getInstance(context)
-            val componentName =
-                android.content.ComponentName(context, com.hinnka.mycamera.phantom.PhantomWidgetProvider::class.java)
-            val appWidgetIds = appWidgetManager.getAppWidgetIds(componentName)
-            if (appWidgetIds.isNotEmpty()) {
-                val intent = Intent(context, com.hinnka.mycamera.phantom.PhantomWidgetProvider::class.java).apply {
-                    action = android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                    putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_IDS, appWidgetIds)
-                }
-                context.sendBroadcast(intent)
-            }
-        }
+        fun updateWidgets(context: Context) = Unit
     }
 }

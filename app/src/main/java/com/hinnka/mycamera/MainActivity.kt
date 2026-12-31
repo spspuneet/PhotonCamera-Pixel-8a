@@ -330,13 +330,6 @@ open class MainActivity : AppCompatActivity() {
         StartupTrace.mark("MainActivity.setContent start")
         setContent {
             StartupComposeReadyEffect()
-            val currentLutLook by cameraViewModel.currentLutLook.collectAsState()
-            val phantomPipCrop by preferenceValue { it.phantomPipCrop }
-            ScreenCaptureRenderConfigStore.save(
-                creativeLutConfig = currentLutLook.config,
-                creativeColorRecipeParams = currentLutLook.recipe,
-                crop = phantomPipCrop
-            )
 
             PhotonCameraTheme {
                 val rootSurfaceColor = if (LocalCameraUiStyle.current == CameraUiStyle.MATERIAL3) {
@@ -493,9 +486,6 @@ open class MainActivity : AppCompatActivity() {
         }
         intent.getStringExtra("route")?.let {
             pendingRoute = it
-        }
-        intent.getBooleanExtra("show_ghost_permissions", false).let {
-            cameraViewModel.showGhostPermissions = it
         }
     }
 
@@ -1012,16 +1002,7 @@ fun NavigationHost(
             }
 
             composable(Routes.PHANTOM_PIP_CROP) {
-                val crop by preferenceValue { it.phantomPipCrop }
-                val preferencesRepository = rememberUserPreferencesRepository()
-                PhantomPipCropScreen(
-                    initialCrop = crop,
-                    onBack = { navController.popBackStack() },
-                    onSave = {
-                        preferencesRepository.updateAsync { phantomPipCrop = it }
-                        navController.popBackStack()
-                    }
-                )
+                LaunchedEffect(Unit) { navController.popBackStack() }
             }
 
             composable(
@@ -1054,71 +1035,34 @@ fun NavigationHost(
             }
 
             composable(Routes.LUT_CREATOR) {
-                val lutCreatorViewModel: LutCreatorViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
-                LutCreatorScreen(
-                    viewModel = lutCreatorViewModel,
-                    onNavigateBack = { navController.popBackStack() },
-                    onSuccess = { lutId ->
-                        cameraViewModel.refreshCustomContent()
-                        navController.popBackStack()
-                    }
-                )
+                LaunchedEffect(Unit) { navController.popBackStack() }
             }
 
             composable(Routes.LUT_SYNTHESIS) {
-                com.hinnka.mycamera.lut.synthesis.LutSynthesisScreen(
-                    onNavigateBack = {
-                        cameraViewModel.refreshCustomContent()
-                        navController.popBackStack()
-                    }
-                )
+                LaunchedEffect(Unit) { navController.popBackStack() }
             }
 
             composable(Routes.TOOLBOX) {
-                ToolboxScreen(
-                    onBack = { navController.popBackStack() },
-                    onLutCreatorClick = { navController.navigate(Routes.LUT_CREATOR) },
-                    onLutSynthesisClick = { navController.navigate(Routes.LUT_SYNTHESIS) },
-                    onColorWalkClick = { navController.navigate(Routes.COLOR_WALK) },
-                    onFilmLibraryClick = { navController.navigate(Routes.FILM_LIBRARY) },
-                    onPuzzleClick = { navController.navigate(Routes.PUZZLE) }
-                )
+                LaunchedEffect(Unit) { navController.popBackStack() }
             }
 
             composable(Routes.PUZZLE) {
-                PuzzleScreen(
-                    onBack = { navController.popBackStack() }
-                )
+                LaunchedEffect(Unit) { navController.popBackStack() }
             }
 
             composable(Routes.FILM_LIBRARY) {
-                FilmLibraryScreen(
-                    onBack = { navController.popBackStack() },
-                    onFilmClick = { film ->
-                        navController.navigate(Routes.filmDetail(film.id ?: ""))
-                    }
-                )
+                LaunchedEffect(Unit) { navController.popBackStack() }
             }
 
             composable(
                 route = Routes.FILM_DETAIL,
                 arguments = listOf(navArgument("filmId") { type = NavType.StringType })
             ) { backStackEntry ->
-                val filmId = backStackEntry.arguments?.getString("filmId") ?: ""
-                val film = FilmData.getFilmById(filmId)
-                if (film != null) {
-                    FilmDetailScreen(
-                        film = film,
-                        onBack = { navController.popBackStack() }
-                    )
-                }
+                LaunchedEffect(Unit) { navController.popBackStack() }
             }
 
             composable(Routes.COLOR_WALK) {
-                ColorWalkScreen(
-                    viewModel = cameraViewModel,
-                    onBack = { navController.popBackStack() }
-                )
+                LaunchedEffect(Unit) { navController.popBackStack() }
             }
 
             composable(Routes.FRAME_MANAGEMENT) {

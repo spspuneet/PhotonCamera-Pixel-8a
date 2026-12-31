@@ -105,6 +105,10 @@ internal class RawOutputPass(
             GLES30.glGetUniformLocation(activeProgram, "uNativeGrid"),
             if (input.geometry != null && !input.geometry.resample) 1 else 0,
         )
+        GLES30.glUniform1f(
+            GLES30.glGetUniformLocation(activeProgram, "uPhotoContrast"),
+            if (input.unclampedLinearOutput) 0f else 0.26f,
+        )
         bindLanczos(activeProgram, input)
         quad.draw(activeProgram)
         RawGlesProgram.logErrors("RawOutputPass.render")
@@ -130,6 +134,7 @@ internal class RawOutputPass(
         GLES30.glUniform1i(GLES30.glGetUniformLocation(activeProgram, "uUnclampedLinearOutput"), 0)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(activeProgram, "uResample"), 0)
         GLES30.glUniform1i(GLES30.glGetUniformLocation(activeProgram, "uNativeGrid"), 1)
+        GLES30.glUniform1f(GLES30.glGetUniformLocation(activeProgram, "uPhotoContrast"), 0f)
         bindLanczos(activeProgram, null)
         quad.draw(activeProgram)
         RawGlesProgram.logErrors("RawOutputPass.copy")
@@ -221,6 +226,7 @@ internal class RawOutputPass(
 
             uniform sampler2D uTexture;
             uniform int uUnclampedLinearOutput;
+            uniform float uPhotoContrast;
             uniform int uResample;
             uniform int uNativeGrid;
             uniform isampler2D uLanczosTable;
@@ -296,6 +302,18 @@ internal class RawOutputPass(
                         ? max(scaled, vec3(0.0))
                         : clamp(scaled, 0.0, 1.0);
                     source = vec4(clamped, 1.0);
+                }
+                // Endpoint-preserving luminance S-curve for the developed SDR photo.
+                // A common RGB gain retains hue; cap highlights before clipping.
+                if (uPhotoContrast > 0.0) {
+                    vec3 rgb = clamp(source.rgb, 0.0, 1.0);
+                    float y = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+                    float tone = y + uPhotoContrast * 4.0 * y * (1.0 - y) * (y - 0.5);
+                    float gain = tone / max(y, 0.00001);
+                    if (gain > 1.0) {
+                        gain = min(gain, 1.0 / max(max(rgb.r, max(rgb.g, rgb.b)), 0.00001));
+                    }
+                    source.rgb = clamp(rgb * gain, 0.0, 1.0);
                 }
                 fragColor = source;
             }

@@ -7159,12 +7159,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun togglePhantomMode() {
-        val newMode = !userPreferencesRepository.current.phantomMode
-        viewModelScope.launch {
-            userPreferencesRepository.update { phantomMode = newMode }
-        }
-    }
+    fun togglePhantomMode() = Unit
 
     fun setDefaultVirtualAperture(aperture: Float) {
         val resolved = resolveDefaultVirtualAperture(cameraController.state.value.captureMode, aperture)

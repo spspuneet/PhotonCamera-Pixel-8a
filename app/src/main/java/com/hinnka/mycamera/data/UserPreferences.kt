@@ -182,7 +182,9 @@ class UserPreferences internal constructor(
     var rawPreviewStream by enum("raw_preview_stream", RawPreviewStream.deviceDefault)
     var videoCodec by enum("video_codec", com.hinnka.mycamera.video.VideoCodec.H264)
     var ultraHdrGainMapEnabled by bool("auto_enable_hdr_for_hdr_capture", false)
-    var phantomMode by bool("phantom_mode", false)
+    var phantomMode: Boolean
+        get() = false
+        set(value) { /* Legacy preference intentionally ignored. */ }
     var widgetTheme by enum("widget_theme", WidgetTheme.FOLLOW_SYSTEM)
     var referencePhotoUrl by nullableString("reference_photo_url")
     var rawSpectralFilmStock by nullableString("raw_spectral_film_stock")

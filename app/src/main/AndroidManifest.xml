@@ -225,19 +225,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-                android:name=".mgc.MgcFilterSelectionActivity"
-                android:excludeFromRecents="true"
-                android:exported="true"
-                android:finishOnTaskLaunch="true"
-                android:label="@string/filters_panel"
-                android:launchMode="singleTop"
-                android:theme="@style/Theme.MyCamera.Transparent">
-            <intent-filter>
-                <action android:name="com.hinnka.mycamera.action.SELECT_MGC_LOOK" />
-                <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-        </activity>
 
         <provider
                 android:name="androidx.core.content.FileProvider"
@@ -249,34 +236,13 @@
                     android:resource="@xml/file_paths" />
         </provider>
 
-        <provider
-                android:name=".mgc.PhotonLookProvider"
-                android:authorities="${applicationId}.mgc.look"
-                android:exported="true" />
 
         <provider
                 android:name=".mgc.PhotonRawProvider"
                 android:authorities="${applicationId}.mgc.raw"
                 android:exported="true" />
 
-        <activity
-                android:name=".phantom.PhantomShortcutActivity"
-                android:exported="true"
-                android:taskAffinity="${applicationId}.phantom"
-                android:label="@string/ghost_mode"
-                android:theme="@android:style/Theme.NoDisplay" />
 
-        <receiver
-                android:name=".phantom.PhantomWidgetProvider"
-                android:exported="true"
-                android:label="@string/app_name">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                    android:name="android.appwidget.provider"
-                    android:resource="@xml/phantom_widget_info" />
-        </receiver>
 
         <service
                 android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"

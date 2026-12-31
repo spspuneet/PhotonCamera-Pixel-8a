@@ -14,8 +14,8 @@ android {
         applicationId = "com.hinnka.mycamera"
         minSdk = 30
         targetSdk = 36
-        versionCode = 184
-        versionName = "1.29.5.2-pixel8a-light"
+        versionCode = 185
+        versionName = "1.29.5.2-pixel8a-light2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
@@ -106,6 +106,10 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    packaging {
+        jniLibs { useLegacyPackaging = true }
     }
 
     androidResources {

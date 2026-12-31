@@ -135,6 +135,6 @@ object DeviceUtil {
             Build.BRAND.trim().lowercase() in oplusFamilyBrands
 
     val canShowPhantom: Boolean
-        get() = BuildConfig.FLAVOR != "google"
+        get() = false
 
 }

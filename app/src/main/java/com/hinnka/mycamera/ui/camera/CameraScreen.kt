@@ -305,7 +305,6 @@ fun CameraScreen(
     var videoTorchEnabled by rememberPreference(UserPreferences::videoTorchEnabled)
     var videoAudioInputId by rememberPreference(UserPreferences::videoAudioInputId)
     val developAnimationStyle by preferenceValue { it.developAnimationStyle }
-    val phantomMode by preferenceValue { it.phantomMode }
     val topSheetAspectRatios by preferenceValue { it.topSheetAspectRatios }
     val videoCodec by preferenceValue { it.videoCodec }
     val videoAudioInputOptions by viewModel.videoAudioInputOptions.collectAsState()
@@ -515,15 +514,8 @@ fun CameraScreen(
     val isXpan = state.aspectRatio == AspectRatio.XPAN
     val burstCapturingCount = viewModel.burstImageCount
 
-    var isGhostPermissionFlowActive by remember { mutableStateOf(false) }
     val activity = remember(context) { context.findActivity() }
 
-    val ghostLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-        onResult = { _ ->
-            // Results are handled via the ON_RESUME lifecycle effect to avoid self-reference issues
-        }
-    )
 
     var pendingImportDcpRole by remember { mutableStateOf(DcpRole.PROFILE) }
     val dcpImportLauncher = rememberLauncherForActivityResult(
@@ -576,31 +568,6 @@ fun CameraScreen(
         viewModel.setLocationTrackingForeground(true)
         galleryViewModel?.refreshLatestPhoto()
 
-        // Handle automated ghost mode permission sequence
-        if (isGhostPermissionFlowActive) {
-            val hasOverlay = Settings.canDrawOverlays(context)
-            val hasFiles = Environment.isExternalStorageManager()
-
-            if (hasOverlay && !hasFiles) {
-                // Overlay granted, now request files
-                ghostLauncher.launch(
-                    Intent(
-                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                        ("package:${context.packageName}").toUri()
-                    )
-                )
-            } else if (hasOverlay) {
-                // All permissions granted
-                isGhostPermissionFlowActive = false
-                if (!phantomMode) {
-                    viewModel.togglePhantomMode()
-                }
-            } else {
-                // If overlay is still missing after returning, user might have cancelled
-                // We stop the automatic flow to avoid getting stuck
-                isGhostPermissionFlowActive = false
-            }
-        }
 
         viewModel.updateLut()
     }
@@ -934,14 +901,6 @@ fun CameraScreen(
         hasPlayedInitialPreviewTransition = true
     }
 
-    var showGhostPermissionDialog by remember { mutableStateOf(false) }
-
-    LaunchedEffect(viewModel.showGhostPermissions) {
-        if (viewModel.showGhostPermissions) {
-            showGhostPermissionDialog = true
-            viewModel.showGhostPermissions = false
-        }
-    }
 
     if (viewModel.showPaymentDialog) {
         PaymentDialog(
@@ -978,73 +937,6 @@ fun CameraScreen(
         )
     }
 
-    if (showGhostPermissionDialog) {
-        AlertDialog(
-            onDismissRequest = { showGhostPermissionDialog = false },
-            title = {
-                Text(
-                    text = stringResource(R.string.ghost_mode_dialog_title),
-                    style = MaterialTheme.typography.titleLarge
-                )
-            },
-            text = {
-                Column {
-                    Text(
-                        text = stringResource(R.string.ghost_mode_dialog_description),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = stringResource(R.string.ghost_mode_permissions_required),
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(R.string.ghost_mode_overlay_permission),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.ghost_mode_file_permission),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showGhostPermissionDialog = false
-                        isGhostPermissionFlowActive = true
-                        if (!Settings.canDrawOverlays(context)) {
-                            ghostLauncher.launch(
-                                Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    ("package:${context.packageName}").toUri()
-                                )
-                            )
-                        } else if (!Environment.isExternalStorageManager()) {
-                            ghostLauncher.launch(
-                                Intent(
-                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                    ("package:${context.packageName}").toUri()
-                                )
-                            )
-                        } else {
-                            isGhostPermissionFlowActive = false
-                            viewModel.togglePhantomMode()
-                        }
-                    }
-                ) {
-                    Text(stringResource(R.string.ghost_mode_dialog_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showGhostPermissionDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
-        )
-    }
 
     BoxWithConstraints(
         modifier = modifier
