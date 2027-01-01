@@ -1816,4 +1816,8 @@
     <string name="photo_upscale_help">1× keeps native size. Larger values increase output dimensions, not optical zoom. Large captures are limited to 64 MP.</string>
     <string name="photo_upscale_estimated_mp">≈ %1$.2f MP</string>
     <string name="photo_upscale_apply">Apply</string>
+    <string name="photo_hdr_fallback_warning">Ultra HDR could not be saved. Photo saved as SDR JPEG.</string>
+    <string name="photo_sr_fallback_warning">Upscaling failed. Photo saved at %1$d × %2$d.</string>
+    <string name="photo_sr_hdr_fallback_warning">Upscaling and Ultra HDR failed. SDR photo saved at %1$d × %2$d.</string>
+    <string name="photo_sr_save_failed">Photo could not be saved.</string>
 </resources>

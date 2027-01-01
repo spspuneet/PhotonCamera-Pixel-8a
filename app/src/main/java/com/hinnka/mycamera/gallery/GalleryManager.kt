@@ -3880,7 +3880,6 @@ object GalleryManager {
         var gainmapResult: GainmapResult? = null
         var developed = nativeBitmap
         var base = nativeBitmap
-        var scaled = nativeBitmap
         val photoFile = getPhotoFile(context, photoId)
         val temp = File(photoFile.parentFile, "large-jpeg.tmp")
         try {
@@ -3939,32 +3938,38 @@ object GalleryManager {
                 }
             }
             base = developed
-            scaled = developed
-            try {
-                if (developed.config != Bitmap.Config.ARGB_8888) {
-                    base = developed.copy(Bitmap.Config.ARGB_8888, false) ?: developed
-                }
-                scaled = scaleStillBitmap(base, RawOutputScaling.read(metadata.customProperties), photoProcessor)
-            } catch (oom: OutOfMemoryError) {
-                PLog.w(TAG, "Large JPEG upscale allocation failed; saving native resolution for $photoId")
-                scaled = base
+            // Release the full float HDR reference and, after conversion,
+            // the original SDR buffer before starting the scanline encoder.
+            if (developed.config != Bitmap.Config.ARGB_8888) {
+                base = developed.copy(Bitmap.Config.ARGB_8888, false) ?: developed
             }
-            suspend fun publish(bitmap: Bitmap): Boolean {
+            if (base !== developed && !developed.isRecycled) developed.recycle()
+            if (base !== nativeBitmap && !nativeBitmap.isRecycled) nativeBitmap.recycle()
+            val requestedScale = RawOutputScaling.read(metadata.customProperties)
+            val scale = MultiFrameConfig.boundedPhotoOutputScale(base.width, base.height, requestedScale)
+            val targetWidth = MultiFrameConfig.scaledRawOutputDimension(base.width, scale)
+            val targetHeight = MultiFrameConfig.scaledRawOutputDimension(base.height, scale)
+            PLog.i(TAG, "Large JPEG requested=$requestedScale source=${base.width}x${base.height} target=${targetWidth}x${targetHeight} hdr=${gainmapResult != null}")
+
+            suspend fun publish(width: Int, height: Int, hdr: GainmapResult?): Boolean {
                 val finalMetadata = metadata.copy(
-                    width = bitmap.width, height = bitmap.height,
+                    width = width, height = height,
                     mimeType = "image/jpeg",
-                    manualHdrEffectEnabled = gainmapResult != null,
-                    hasEmbeddedGainmap = gainmapResult != null,
+                    manualHdrEffectEnabled = hdr != null,
+                    hasEmbeddedGainmap = hdr != null,
                 )
-                val info = finalMetadata.toCaptureInfo().copy(
-                    imageWidth = bitmap.width, imageHeight = bitmap.height,
-                )
-                val written = writeExportJpeg(
-                    bitmap = bitmap,
+                val info = finalMetadata.toCaptureInfo().copy(imageWidth = width, imageHeight = height)
+                // The native encoder enlarges and encodes one scanline at a
+                // time. The HDR gain map is independent of the output grid.
+                val written = Jpeg444ExportEncoder.write(
+                    bitmap = base,
                     outputFile = temp,
                     quality = quality.coerceIn(1, 100),
                     captureInfo = info,
-                    gainmapResult = gainmapResult,
+                    gainmapResult = hdr,
+                    use444Base = false,
+                    outputWidth = width,
+                    outputHeight = height,
                 )
                 if (!written || !temp.renameTo(photoFile)) return false
                 saveMetadata(context, photoId, finalMetadata)
@@ -3988,27 +3993,40 @@ object GalleryManager {
                         PLog.e(TAG, "Large JPEG external export failed; internal JPEG retained for $photoId")
                     }
                 }
-                updateThumbnailFromProcessedBitmap(context, photoId, bitmap)
+                updateThumbnailFromProcessedBitmap(context, photoId, base)
                 notifyPhotoLibraryChanged()
                 return true
             }
-            val success = try {
-                publish(scaled)
-            } catch (oom: OutOfMemoryError) {
-                PLog.w(TAG, "Large JPEG encoding allocation failed for $photoId; retrying native size")
-                false
+            suspend fun attempt(width: Int, height: Int, hdr: GainmapResult?): Boolean {
+                return try {
+                    temp.delete()
+                    publish(width, height, hdr)
+                } catch (oom: OutOfMemoryError) {
+                    PLog.e(TAG, "JPEG allocation failed at ${width}x${height}", oom)
+                    false
+                }
             }
-            if (!success && scaled !== base) {
-                scaled.recycle()
-                scaled = base
-                temp.delete()
-                if (!publish(base)) PLog.e(TAG, "Native JPEG fallback failed for $photoId")
-            } else if (!success) {
+            suspend fun warn(message: String) = withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(context.applicationContext, message, android.widget.Toast.LENGTH_LONG).show()
+            }
+            if (attempt(targetWidth, targetHeight, gainmapResult)) {
+                if (metadata.manualHdrEffectEnabled && gainmapResult == null) {
+                    warn(context.getString(com.hinnka.mycamera.R.string.photo_hdr_fallback_warning))
+                }
+            } else if (gainmapResult != null && attempt(targetWidth, targetHeight, null)) {
+                // Preserve the requested resolution if HDR packaging itself
+                // fails, and tell the user instead of silently changing it.
+                warn(context.getString(com.hinnka.mycamera.R.string.photo_hdr_fallback_warning))
+            } else if (attempt(base.width, base.height, gainmapResult)) {
+                warn(context.getString(com.hinnka.mycamera.R.string.photo_sr_fallback_warning, base.width, base.height))
+            } else if (gainmapResult != null && attempt(base.width, base.height, null)) {
+                warn(context.getString(com.hinnka.mycamera.R.string.photo_sr_hdr_fallback_warning, base.width, base.height))
+            } else {
                 PLog.e(TAG, "JPEG write failed for $photoId")
+                warn(context.getString(com.hinnka.mycamera.R.string.photo_sr_save_failed))
             }
         } finally {
             temp.delete()
-            if (scaled !== base && !scaled.isRecycled) scaled.recycle()
             if (base !== developed && !base.isRecycled) base.recycle()
             if (developed !== nativeBitmap && !developed.isRecycled) developed.recycle()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

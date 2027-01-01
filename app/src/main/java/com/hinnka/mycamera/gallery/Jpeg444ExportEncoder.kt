@@ -26,6 +26,8 @@ object Jpeg444ExportEncoder {
         gainmapResult: GainmapResult? = null,
         captureInfo: CaptureInfo? = null,
         use444Base: Boolean = true,
+        outputWidth: Int = bitmap.width,
+        outputHeight: Int = bitmap.height,
     ): Boolean {
         if (!isSupported || bitmap.isRecycled) return false
         val outputDirectory = outputFile.absoluteFile.parentFile ?: return false
@@ -44,6 +46,8 @@ object Jpeg444ExportEncoder {
                     gainmapResult = gainmapResult,
                     captureInfo = captureInfo,
                     use444Base = use444Base,
+                    outputWidth = outputWidth,
+                    outputHeight = outputHeight,
                 )
             }
             val success = encoded && outputFile.isNonEmptyFile()
@@ -65,6 +69,8 @@ object Jpeg444ExportEncoder {
         gainmapResult: GainmapResult? = null,
         captureInfo: CaptureInfo? = null,
         use444Base: Boolean = true,
+        outputWidth: Int = bitmap.width,
+        outputHeight: Int = bitmap.height,
     ): Boolean {
         if (!isSupported || bitmap.isRecycled || outputFd < 0) return false
 
@@ -91,15 +97,15 @@ object Jpeg444ExportEncoder {
                 ExifWriter.buildExifBlock(
                     cacheDir,
                     it.copy(
-                        imageWidth = it.imageWidth.takeIf { width -> width > 0 } ?: source.width,
-                        imageHeight = it.imageHeight.takeIf { height -> height > 0 } ?: source.height,
+                        imageWidth = outputWidth,
+                        imageHeight = outputHeight,
                     ),
                 )
             }
             val clampedQuality = quality.coerceIn(1, 100)
             val gainmap = gainmapResult?.gainmap
             val bytes = if (gainmap == null) {
-                writeNative(source, outputFd, clampedQuality, iccProfile, exif)
+                writeNative(source, outputFd, clampedQuality, iccProfile, exif, outputWidth, outputHeight, use444Base)
             } else {
                 writeJpegR(
                     baseBitmap = source,
@@ -109,6 +115,8 @@ object Jpeg444ExportEncoder {
                     iccProfile = iccProfile,
                     exif = exif,
                     use444Base = use444Base,
+                    outputWidth = outputWidth,
+                    outputHeight = outputHeight,
                 )
             }
             val success = bytes > 0
@@ -149,6 +157,8 @@ object Jpeg444ExportEncoder {
         iccProfile: ByteArray?,
         exif: ByteArray?,
         use444Base: Boolean,
+        outputWidth: Int,
+        outputHeight: Int,
     ): Long {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             return 0
@@ -199,6 +209,8 @@ object Jpeg444ExportEncoder {
                 displayRatioHdr = gainmap.displayRatioForFullHdr,
                 useBaseColorSpace = true,
                 use444Base = use444Base,
+                outputWidth = outputWidth,
+                outputHeight = outputHeight,
             )
         } finally {
             convertedContents?.recycle()
@@ -223,6 +235,8 @@ object Jpeg444ExportEncoder {
         displayRatioHdr: Float,
         useBaseColorSpace: Boolean,
         use444Base: Boolean,
+        outputWidth: Int,
+        outputHeight: Int,
     ): Long
 
     private external fun isJpegRNative(path: String): Boolean
@@ -233,6 +247,9 @@ object Jpeg444ExportEncoder {
         quality: Int,
         iccProfile: ByteArray?,
         exif: ByteArray?,
+        outputWidth: Int,
+        outputHeight: Int,
+        use444Base: Boolean,
     ): Long
 
     private fun buildIccProfile(colorSpace: ColorSpace): ByteArray? {

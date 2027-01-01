@@ -4,6 +4,11 @@
 #include <array>
 #include <chrono>
 #include <cstring>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <csetjmp>
+#include <jpeglib.h>
 #include <exception>
 #include <jni.h>
 #include <memory>
@@ -50,7 +55,8 @@ private:
 };
 
 struct TurboJpegDeleter {
-  void operator()(unsigned char *data) const { tj3Free(data); }
+  bool libjpeg = false;
+  void operator()(unsigned char *data) const { if (libjpeg) std::free(data); else tj3Free(data); }
 };
 
 using TurboJpegBuffer = std::unique_ptr<unsigned char, TurboJpegDeleter>;
@@ -129,6 +135,159 @@ EncodedJpeg encodeJpeg(JNIEnv *env, jobject bitmap, jint quality,
   return encoded;
 }
 
+// Resample from the native RGBA source one JPEG scanline at a time.
+// A four-row bicubic cache and a baseline non-optimized encoder avoid the
+// enlarged bitmap and the full-image coefficient buffer of optimized JPEG.
+struct CubicSample {
+  std::array<int, 4> index{};
+  std::array<int, 4> weight{};
+};
+
+std::vector<CubicSample> makeCubicSamples(int source, int target) {
+  std::vector<CubicSample> samples(static_cast<size_t>(target));
+  constexpr int q = 4096;
+  for (int x = 0; x < target; ++x) {
+    const double position = (x + 0.5) * source / target - 0.5;
+    const int center = static_cast<int>(std::floor(position));
+    const double t = position - center, t2 = t * t, t3 = t2 * t;
+    const double w[4] = {-0.5*t + t2 - 0.5*t3, 1.0-2.5*t2+1.5*t3,
+                         0.5*t+2.0*t2-1.5*t3, -0.5*t2+0.5*t3};
+    int sum = 0;
+    for (int k = 0; k < 4; ++k) {
+      samples[x].index[k] = std::clamp(center + k - 1, 0, source - 1);
+      samples[x].weight[k] = static_cast<int>(std::lround(w[k] * q));
+      sum += samples[x].weight[k];
+    }
+    samples[x].weight[1] += q - sum;
+  }
+  return samples;
+}
+
+struct ScanlineError {
+  jpeg_error_mgr manager;
+  std::jmp_buf jump;
+  char message[JMSG_LENGTH_MAX]{};
+};
+void scanlineErrorExit(j_common_ptr jpeg) {
+  auto *error = reinterpret_cast<ScanlineError *>(jpeg->err);
+  (*jpeg->err->format_message)(jpeg, error->message);
+  std::longjmp(error->jump, 1);
+}
+struct ScanlineState {
+  jpeg_compress_struct jpeg{};
+  ScanlineError error{};
+  unsigned char *output = nullptr;
+  unsigned long size = 0;
+  bool created = false;
+  ~ScanlineState() {
+    if (created) jpeg_destroy_compress(&jpeg);
+    std::free(output);
+  }
+};
+
+EncodedJpeg encodeScaledJpeg(JNIEnv *env, jobject bitmap, jint quality,
+                             jbyteArray icc_profile, int width, int height,
+                             bool use444) {
+  AndroidBitmapInfo info{};
+  if (!bitmap || AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS ||
+      info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || !info.width || !info.height ||
+      width <= 0 || height <= 0 || width > JPEG_MAX_DIMENSION || height > JPEG_MAX_DIMENSION) {
+    LOGE("Scaled JPEG input/target invalid");
+    return {};
+  }
+  const ScopedBitmapPixels pixels(env, bitmap);
+  if (!pixels.get()) return {};
+  const auto xs = makeCubicSamples(static_cast<int>(info.width), width);
+  const auto ys = makeCubicSamples(static_cast<int>(info.height), height);
+  const size_t rowBytes = static_cast<size_t>(width) * 3;
+  std::array<std::vector<unsigned char>, 4> rows;
+  for (auto &row : rows) row.resize(rowBytes);
+  std::array<int, 4> cached{{-1,-1,-1,-1}};
+  std::vector<unsigned char> outputRow(rowBytes);
+  std::vector<unsigned char> icc;
+  if (icc_profile) {
+    const jsize size = env->GetArrayLength(icc_profile);
+    if (size <= 0) return {};
+    icc.resize(static_cast<size_t>(size));
+    env->GetByteArrayRegion(icc_profile, 0, size, reinterpret_cast<jbyte *>(icc.data()));
+    if (env->ExceptionCheck()) return {};
+  }
+  // All C++ owners exist before setjmp. The libjpeg state is heap-owned so
+  // it remains valid after the C library's error callback jumps here.
+  auto state = std::make_unique<ScanlineState>();
+  auto &jpeg = state->jpeg;
+  jpeg.err = jpeg_std_error(&state->error.manager);
+  state->error.manager.error_exit = scanlineErrorExit;
+  if (setjmp(state->error.jump)) {
+    LOGE("Scaled JPEG scanline encode failed: %s", state->error.message);
+    return {};
+  }
+  jpeg_create_compress(&jpeg);
+  state->created = true;
+  jpeg_mem_dest(&jpeg, &state->output, &state->size);
+  jpeg.image_width = static_cast<JDIMENSION>(width);
+  jpeg.image_height = static_cast<JDIMENSION>(height);
+  jpeg.input_components = 3;
+  jpeg.in_color_space = JCS_RGB;
+  jpeg_set_defaults(&jpeg);
+  jpeg.comp_info[0].h_samp_factor = use444 ? 1 : 2;
+  jpeg.comp_info[0].v_samp_factor = use444 ? 1 : 2;
+  jpeg.comp_info[1].h_samp_factor = jpeg.comp_info[1].v_samp_factor = 1;
+  jpeg.comp_info[2].h_samp_factor = jpeg.comp_info[2].v_samp_factor = 1;
+  jpeg_set_quality(&jpeg, std::clamp(static_cast<int>(quality), 1, 100), TRUE);
+  jpeg.optimize_coding = FALSE;
+  jpeg_start_compress(&jpeg, TRUE);
+  if (!icc.empty()) jpeg_write_icc_profile(&jpeg, icc.data(), static_cast<unsigned int>(icc.size()));
+  for (int y = 0; y < height; ++y) {
+    const auto &sy = ys[y];
+    const unsigned char *r[4]{};
+    for (int k = 0; k < 4; ++k) {
+      const int sourceY = sy.index[k];
+      const int slot = sourceY & 3;
+      auto &row = rows[slot];
+      if (cached[slot] != sourceY) {
+        const auto *input = pixels.get() + static_cast<size_t>(sourceY) * info.stride;
+        for (int x = 0; x < width; ++x) {
+          const auto &sx = xs[x];
+          const auto *a = input + 4*sx.index[0];
+          const auto *b = input + 4*sx.index[1];
+          const auto *c = input + 4*sx.index[2];
+          const auto *d = input + 4*sx.index[3];
+          for (int channel = 0; channel < 3; ++channel) {
+            const int value = a[channel]*sx.weight[0] + b[channel]*sx.weight[1] +
+                c[channel]*sx.weight[2] + d[channel]*sx.weight[3];
+            row[3*x+channel] = static_cast<unsigned char>(std::clamp((value+2048)/4096, 0, 255));
+          }
+        }
+        cached[slot] = sourceY;
+      }
+      r[k] = row.data();
+    }
+    for (size_t x = 0; x < rowBytes; ++x) {
+      const int value = r[0][x]*sy.weight[0] + r[1][x]*sy.weight[1] +
+          r[2][x]*sy.weight[2] + r[3][x]*sy.weight[3];
+      outputRow[x] = static_cast<unsigned char>(std::clamp((value+2048)/4096, 0, 255));
+    }
+    JSAMPROW row = outputRow.data();
+    if (jpeg_write_scanlines(&jpeg, &row, 1) != 1) return {};
+  }
+  jpeg_finish_compress(&jpeg);
+  EncodedJpeg result{TurboJpegBuffer(state->output, TurboJpegDeleter{true}), state->size};
+  state->output = nullptr;
+  LOGD("Row-streamed JPEG %ux%u -> %dx%d: %zu bytes", info.width, info.height, width, height, result.size);
+  return result;
+}
+
+EncodedJpeg encodeBaseJpeg(JNIEnv *env, jobject bitmap, jint quality,
+                           jbyteArray icc, bool use444, int width, int height) {
+  AndroidBitmapInfo info{};
+  if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) return {};
+  if (width != static_cast<int>(info.width) || height != static_cast<int>(info.height)) {
+    return encodeScaledJpeg(env, bitmap, quality, icc, width, height, use444);
+  }
+  return encodeJpeg(env, bitmap, quality, icc, false, use444);
+}
+
 // ExifWriter supplies the APP1 payload. Keeping the marker before packaging
 // lets libultrahdr account for it when it writes container offsets.
 bool buildExifPrefix(JNIEnv *env, jbyteArray exif, const EncodedJpeg &jpeg,
@@ -169,13 +328,14 @@ bool copyFloat3(JNIEnv *env, jfloatArray source,
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_hinnka_mycamera_gallery_Jpeg444ExportEncoder_writeNative(
     JNIEnv *env, jobject /* this */, jobject bitmap, jint output_fd,
-    jint quality, jbyteArray icc_profile, jbyteArray exif) {
+    jint quality, jbyteArray icc_profile, jbyteArray exif,
+    jint width, jint height, jboolean use444) {
   try {
     if (output_fd < 0) {
       return 0;
     }
     const auto encode_start = Clock::now();
-    const auto jpeg = encodeJpeg(env, bitmap, quality, icc_profile, false);
+    const auto jpeg = encodeBaseJpeg(env, bitmap, quality, icc_profile, use444 == JNI_TRUE, width, height);
     if (!jpeg.data) {
       return 0;
     }
@@ -209,7 +369,8 @@ Java_com_hinnka_mycamera_gallery_Jpeg444ExportEncoder_writeJpegRNative(
     jbyteArray exif, jint base_color_gamut, jfloatArray ratio_min,
     jfloatArray ratio_max, jfloatArray gamma, jfloatArray epsilon_sdr,
     jfloatArray epsilon_hdr, jfloat display_ratio_sdr,
-    jfloat display_ratio_hdr, jboolean use_base_color_space, jboolean use444_base) {
+    jfloat display_ratio_hdr, jboolean use_base_color_space, jboolean use444_base,
+    jint width, jint height) {
   try {
     photon::JpegRGainmapMetadata metadata;
     if (output_fd < 0 ||
@@ -226,7 +387,7 @@ Java_com_hinnka_mycamera_gallery_Jpeg444ExportEncoder_writeJpegRNative(
     metadata.use_base_color_space = use_base_color_space == JNI_TRUE;
 
     const auto base_start = Clock::now();
-    auto base = encodeJpeg(env, base_bitmap, quality, icc_profile, false, use444_base == JNI_TRUE);
+    auto base = encodeBaseJpeg(env, base_bitmap, quality, icc_profile, use444_base == JNI_TRUE, width, height);
     if (!base.data) {
       return 0;
     }
