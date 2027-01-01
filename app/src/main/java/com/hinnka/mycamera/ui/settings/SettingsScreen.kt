@@ -398,7 +398,6 @@ fun SettingsScreen(
     var autoRotateEnabled by rememberPreference(UserPreferences::autoRotateEnabled)
     val developAnimationStyle by preferenceValue { it.developAnimationStyle }
     var photoQuality by rememberPreference(UserPreferences::photoQuality)
-    val useHeicExport by preferenceValue { it.useHeicExport }
     val useJpeg444Export by preferenceValue { it.useJpeg444Export }
     var useP010 by rememberPreference(UserPreferences::useP010)
     val useP3ColorSpace by preferenceValue { it.useP3ColorSpace }
@@ -632,7 +631,6 @@ fun SettingsScreen(
 
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val isHdrSettingsSupported = remember { Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !DeviceUtil.isHarmonyOS }
-    val isHeicExportSupported = remember { HeicExportEncoder.isSupported }
     val isJpeg444ExportSupported = remember { Jpeg444ExportEncoder.isSupported }
     val photoSavePathOptions = PhotoSavePath.entries.toList()
     val photoSavePathLabels = photoSavePathOptions.map { it.displayName() }
@@ -1401,32 +1399,21 @@ fun SettingsScreen(
                             modifier = Modifier.padding(vertical = 8.dp)
                         )
 
-                        QualityLevelSetting(
+                        var qualitySlider by remember(photoQuality) { mutableStateOf(photoQuality.toFloat()) }
+                        SliderSettingItem(
                             title = stringResource(R.string.settings_photo_quality),
                             description = stringResource(R.string.settings_photo_quality_description),
-                            levels = listOf(
-                                90 to "90",
-                                95 to "95",
-                                100 to "100"
-                            ),
-                            currentLevel = photoQuality,
-                            onLevelSelected = { photoQuality = it }
+                            value = qualitySlider,
+                            valueRange = 1f..100f,
+                            resetValue = 95f,
+                            onResetValue = { quality ->
+                                qualitySlider = quality.roundToInt().toFloat()
+                                photoQuality = qualitySlider.roundToInt()
+                            },
+                            onValueChange = { quality -> qualitySlider = quality.roundToInt().toFloat() },
+                            onValueChangeFinished = { photoQuality = qualitySlider.roundToInt() },
+                            valueTextFormatter = { quality -> "${quality.roundToInt()}%" },
                         )
-
-                        if (isHeicExportSupported) {
-                            HorizontalDivider(
-                                color = Color.White.copy(alpha = 0.1f),
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-
-                            SwitchSettingItem(
-                                title = stringResource(R.string.settings_use_heic_export),
-                                description = stringResource(R.string.settings_use_heic_export_description),
-                                checked = useHeicExport,
-                                onCheckedChange = { preferencesRepository.updateAsync { this.useHeicExport = it } },
-                                infoText = stringResource(R.string.settings_info_heic_export)
-                            )
-                        }
 
                         if (isJpeg444ExportSupported) {
                             HorizontalDivider(

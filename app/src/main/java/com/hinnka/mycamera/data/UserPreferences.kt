@@ -213,10 +213,12 @@ class UserPreferences internal constructor(
     var videoEdgeLevel by int("video_edge_level", 1)
     var rawLensShadingCorrectionEnabled by bool("raw_lens_shading_correction_enabled", true)
     var rawMinShutterSpeedNs by long("raw_min_shutter_speed_ns", 0L)
-    var exportDngWithRawExport by bool("export_dng_with_raw_export", false)
+    var exportDngWithRawExport: Boolean
+        get() = false
+        set(@Suppress("UNUSED_PARAMETER") value) {}
     var defaultFocalLength by float("default_focal_length", 0f)  // 默认焦段 (mm)，0表示不设置
     var multipleExposureCount by int("multiple_exposure_count", 2, normalize = { it.coerceIn(2, 9) })  // 多重曝光张数
-    var photoQuality by int("photo_quality", 95)  // 照片质量: 90, 95, 100
+    var photoQuality by int("photo_quality", 95) { it.coerceIn(1, 100) }
     var enableDevelopAnimation by bool("enable_develop_animation", false)  // 是否启用拍摄后的显影动画
     var autoRotateEnabled by bool("auto_rotate_enabled", true)  // App 内界面元素是否跟随设备方向自适应旋转
     var applyUltraHDR by bool("apply_ultra_hdr", false)  // 是否应用 Ultra HDR 策略
@@ -640,10 +642,7 @@ class UserPreferences internal constructor(
         RawColorCalibrationMode.fromName(p[K.RAW_COLOR_CALIBRATION_MODE])
     }) { p, v -> p[K.RAW_COLOR_CALIBRATION_MODE] = v.name }
     /** 是否优先使用 HEIC 导出，开启时关闭 JPEG 4:4:4。 */
-    var useHeicExport: Boolean by stored({ p -> p[K.USE_HEIC_EXPORT] ?: false }) { p, v ->
-        p[K.USE_HEIC_EXPORT] = v
-        if (v) p[K.USE_JPEG_444_EXPORT] = false
-    }
+    var useHeicExport: Boolean by stored({ false }) { p, _ -> p[K.USE_HEIC_EXPORT] = false }
     /** 是否使用 JPEG 4:4:4 色度采样导出（与 HEIC 互斥）。 */
     var useJpeg444Export: Boolean by stored({ p -> (p[K.USE_JPEG_444_EXPORT] ?: false) && !useHeicExport }) { p, v ->
         p[K.USE_JPEG_444_EXPORT] = v

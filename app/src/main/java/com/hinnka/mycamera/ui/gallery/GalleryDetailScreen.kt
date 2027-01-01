@@ -203,7 +203,6 @@ fun GalleryDetailScreen(
     var isZoomed by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
-    var isExportingDng by remember { mutableStateOf(false) }
     var isCopyingSettings by remember { mutableStateOf(false) }
     var isPastingSettings by remember { mutableStateOf(false) }
     val isVideoExporting = viewModel.isVideoExporting
@@ -484,48 +483,6 @@ fun GalleryDetailScreen(
                             }
                         }
                     }
-                    if (!isCurrentPhotoProcessing && currentPhoto != null && currentPhoto.isImage && viewModel.isRaw(currentPhoto.id)) {
-                        val isRefreshing = viewModel.refreshingPhotos.contains(currentPhoto.id)
-                        val infiniteTransition = rememberInfiniteTransition(label = "refresh")
-                        val rotation by infiniteTransition.animateFloat(
-                            initialValue = 0f,
-                            targetValue = 360f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(1000, easing = LinearEasing),
-                                repeatMode = RepeatMode.Restart
-                            ),
-                            label = "rotation"
-                        )
-
-                        IconButton(
-                            onClick = {
-                                viewModel.refreshRawPreview(currentPhoto) { success ->
-                                    if (success) {
-                                        Toast.makeText(context, R.string.refresh_success, Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        Toast.makeText(context, R.string.refresh_failed, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            enabled = !isRefreshing,
-                            modifier = Modifier.autoRotate()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Refresh,
-                                contentDescription = stringResource(R.string.refresh),
-                                tint = if (isM3) {
-                                    colorScheme.onSurface.copy(alpha = if (isRefreshing) 0.38f else 1f)
-                                } else {
-                                    if (isRefreshing) Color.White.copy(alpha = 0.5f) else Color.White
-                                },
-                                modifier = Modifier.graphicsLayer {
-                                    if (isRefreshing) {
-                                        rotationZ = rotation
-                                    }
-                                }
-                            )
-                        }
-                    }
                     if (!isCurrentPhotoProcessing && currentPhoto != null && currentPhoto.isImage && currentPhoto.isBurstPhoto) {
                         IconButton(onClick = { onViewBurst?.invoke(currentPhoto.id) }, modifier = Modifier.autoRotate()) {
                             Icon(
@@ -753,8 +710,7 @@ fun GalleryDetailScreen(
                                             isActive = page == pagerState.currentPage,
                                             isScrollInProgress = pagerState.isScrollInProgress,
                                             viewModel = viewModel,
-                                            showRawBadge = photo.isImage &&
-                                                (processingPhoto?.isRawSource == true || viewModel.isRawMedia(photo)),
+                                            showRawBadge = false,
                                             onZoomChange = { zoomed ->
                                                 if (page == pagerState.currentPage) {
                                                     isZoomed = zoomed
@@ -1295,31 +1251,7 @@ fun GalleryDetailScreen(
                 )
             )
 
-            if (isCurrentRawPhoto) {
-                add(
-                    GalleryMoreAction(
-                        iconText = context.getString(R.string.dng_format),
-                        text = context.getString(R.string.dng_format),
-                        isLoading = isExportingDng,
-                        enabled = !isSaving &&
-                            !isExportingDng &&
-                            !isCopyingSettings &&
-                            !isPastingSettings,
-                        onClick = {
-                            showMoreSheet = false
-                            isExportingDng = true
-                            viewModel.exportDng(currentPhoto) { success ->
-                                isExportingDng = false
-                                Toast.makeText(
-                                    context,
-                                    if (success) R.string.export_dng_success else R.string.export_dng_failed,
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }
-                    )
-                )
-            }
+
         }
 
         @OptIn(ExperimentalMaterial3Api::class)

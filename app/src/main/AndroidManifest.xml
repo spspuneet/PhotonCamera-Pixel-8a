@@ -237,11 +237,6 @@
         </provider>
 
 
-        <provider
-                android:name=".mgc.PhotonRawProvider"
-                android:authorities="${applicationId}.mgc.raw"
-                android:exported="true" />
-
 
 
         <service
