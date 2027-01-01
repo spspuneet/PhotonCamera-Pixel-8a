@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hinnka.mycamera.ui.theme.AccentColor
 import com.hinnka.mycamera.R
+import com.hinnka.mycamera.camera.CameraState
 import com.hinnka.mycamera.ui.components.PhysicalButton
 import com.hinnka.mycamera.video.CaptureMode
 import com.hinnka.mycamera.video.VideoCapabilities
@@ -58,6 +59,8 @@ fun CameraTopBar(
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
     photoUpscale: Float = 1f,
+    photoState: CameraState? = null,
+    preserveZoomGrid: Boolean = false,
     onPhotoUpscaleChange: (Float) -> Unit = {},
 ) {
     if (captureMode == CaptureMode.VIDEO) {
@@ -80,7 +83,7 @@ fun CameraTopBar(
 
     var showUpscaleSlider by remember { mutableStateOf(false) }
     if (showUpscaleSlider) {
-        UpscaleSliderDialog(photoUpscale, { showUpscaleSlider = false }, onPhotoUpscaleChange)
+        UpscaleSliderDialog(photoUpscale, photoState, preserveZoomGrid, { showUpscaleSlider = false }, onPhotoUpscaleChange)
     }
     Row(
         modifier = modifier

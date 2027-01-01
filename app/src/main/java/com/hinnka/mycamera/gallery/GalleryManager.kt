@@ -73,6 +73,7 @@ import com.hinnka.mycamera.raw.RawDngCaptureProfilePreparer
 import com.hinnka.mycamera.raw.RawOutputScaling
 import com.hinnka.mycamera.raw.RawDigitalZoomResampling
 import com.hinnka.mycamera.raw.RawDemosaicAlgorithm
+import com.hinnka.mycamera.raw.RawHdrRenderResult
 import com.hinnka.mycamera.raw.RawDemosaicProcessor
 import com.hinnka.mycamera.raw.RawMetadata
 import com.hinnka.mycamera.raw.RawCaptureCfaMeter
@@ -3446,7 +3447,7 @@ object GalleryManager {
             suspend fun renderPersistedDng() = processor.processForHdrSources(
                 context,
                 dngFile.absolutePath,
-                includeHdrReference = !usesLargeJpegScale(updatedMetadata) && updatedMetadata.manualHdrEffectEnabled && shouldAutoSave,
+                includeHdrReference = updatedMetadata.manualHdrEffectEnabled && (shouldAutoSave || usesLargeJpegScale(updatedMetadata)),
                 includeHdrSidecar = !usesLargeJpegScale(updatedMetadata) && updatedMetadata.manualHdrEffectEnabled && supportsRawHdrSidecar(updatedMetadata),
                 photonHdrRatio = preparedProfile.hdrRatio,
                 photonSourceToShortGain = preparedProfile.finalShortGain,
@@ -3534,7 +3535,7 @@ object GalleryManager {
             val inMemoryResult = if (renderMetadata != null && embeddedRenderPlan != null) {
                 processor.processDngBufferForHdrSources(
                     context = context,
-                    includeHdrReference = !usesLargeJpegScale(updatedMetadata) && updatedMetadata.manualHdrEffectEnabled && shouldAutoSave,
+                    includeHdrReference = updatedMetadata.manualHdrEffectEnabled && (shouldAutoSave || usesLargeJpegScale(updatedMetadata)),
                     includeHdrSidecar = !usesLargeJpegScale(updatedMetadata) && updatedMetadata.manualHdrEffectEnabled && supportsRawHdrSidecar(updatedMetadata),
                     photonHdrRatio = preparedProfile.hdrRatio,
                     photonSourceToShortGain = preparedProfile.finalShortGain,
@@ -3618,7 +3619,7 @@ object GalleryManager {
             if (usesLargeJpegScale(updatedMetadata)) {
                 dngFile.delete()
                 try {
-                    saveLargeJpegOnly(context, photoId, bitmap, updatedMetadata, photoQuality, shouldAutoSave, photoProcessor)
+                    saveLargeJpegOnly(context, photoId, bitmap, rawResult, updatedMetadata, photoQuality, shouldAutoSave, photoProcessor)
                 } finally {
                     if (!bitmap.isRecycled) bitmap.recycle()
                 }
@@ -3869,19 +3870,79 @@ object GalleryManager {
         context: Context,
         photoId: String,
         nativeBitmap: Bitmap,
+        rawResult: RawHdrRenderResult,
         metadata: MediaMetadata,
         quality: Int,
         shouldAutoSave: Boolean,
         photoProcessor: PhotoProcessor,
     ) {
+        var hdrSource: GainmapSourceSet? = null
+        var gainmapResult: GainmapResult? = null
+        var developed = nativeBitmap
         var base = nativeBitmap
         var scaled = nativeBitmap
         val photoFile = getPhotoFile(context, photoId)
         val temp = File(photoFile.parentFile, "large-jpeg.tmp")
         try {
+            // Generate the raw-derived gain map in the native grid. It uses
+            // normalized image coordinates and does not need the enlarged grid.
+            if (metadata.manualHdrEffectEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                try {
+                    hdrSource = photoProcessor.prepareUltraHdrSourceFromRawResult(
+                        context = context,
+                        photoId = photoId,
+                        rawResult = rawResult,
+                        metadata = metadata,
+                        applyMirror = true,
+                        preparedSdrBitmap = nativeBitmap,
+                        preparedGuideBitmap = nativeBitmap,
+                        persistBokeh = false,
+                    )
+                    developed = hdrSource?.sdrBase ?: nativeBitmap
+                    gainmapResult = hdrSource?.let {
+                        gainmapProducer.build(it, HdrGainmapStrength.coerce(metadata.hdrEffectStrength))
+                    }
+                } catch (oom: OutOfMemoryError) {
+                    PLog.w(TAG, "Native HDR reference allocation failed for $photoId")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    PLog.e(TAG, "Native HDR gainmap failed for $photoId", e)
+                } finally {
+                    val references = listOfNotNull(rawResult.hdrReferenceBitmap, hdrSource?.referenceBitmap,
+                        hdrSource?.lutLuminanceGainMap?.bitmap).distinct()
+                    references.forEach { ref ->
+                        if (ref !== developed && ref !== nativeBitmap && !ref.isRecycled) ref.recycle()
+                    }
+                }
+                if (gainmapResult == null) {
+                    // No usable RAW reference: retain the SDR base and derive
+                    // a conservative gain map instead of fabricating HDR detail.
+                    try {
+                        gainmapResult = gainmapProducer.build(
+                            GainmapSourceSet(
+                                sdrBase = developed,
+                                hdrReference = null,
+                                sourceKind = SourceKind.SDR_BITMAP,
+                                confidence = 0.35f,
+                                displayHdrSdrRatio = hdrSdrRatio,
+                            ),
+                            HdrGainmapStrength.coerce(metadata.hdrEffectStrength),
+                        )
+                    } catch (oom: OutOfMemoryError) {
+                        PLog.w(TAG, "Estimated gainmap allocation failed for $photoId")
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        PLog.e(TAG, "Estimated gainmap failed for $photoId", e)
+                    }
+                }
+            }
+            base = developed
+            scaled = developed
             try {
-                if (nativeBitmap.config != Bitmap.Config.ARGB_8888) {
-                    base = nativeBitmap.copy(Bitmap.Config.ARGB_8888, false) ?: nativeBitmap
+                if (developed.config != Bitmap.Config.ARGB_8888) {
+                    base = developed.copy(Bitmap.Config.ARGB_8888, false) ?: developed
                 }
                 scaled = scaleStillBitmap(base, RawOutputScaling.read(metadata.customProperties), photoProcessor)
             } catch (oom: OutOfMemoryError) {
@@ -3891,15 +3952,21 @@ object GalleryManager {
             suspend fun publish(bitmap: Bitmap): Boolean {
                 val finalMetadata = metadata.copy(
                     width = bitmap.width, height = bitmap.height,
-                    mimeType = "image/jpeg", manualHdrEffectEnabled = false,
+                    mimeType = "image/jpeg",
+                    manualHdrEffectEnabled = gainmapResult != null,
+                    hasEmbeddedGainmap = gainmapResult != null,
                 )
-                val written = FileOutputStream(temp).use { stream ->
-                    writeFinalJpeg(bitmap, stream, quality.coerceIn(1, 100))
-                }
-                if (!written || !temp.renameTo(photoFile)) return false
-                ExifWriter.writeExif(photoFile, finalMetadata.toCaptureInfo().copy(
+                val info = finalMetadata.toCaptureInfo().copy(
                     imageWidth = bitmap.width, imageHeight = bitmap.height,
-                ))
+                )
+                val written = writeExportJpeg(
+                    bitmap = bitmap,
+                    outputFile = temp,
+                    quality = quality.coerceIn(1, 100),
+                    captureInfo = info,
+                    gainmapResult = gainmapResult,
+                )
+                if (!written || !temp.renameTo(photoFile)) return false
                 saveMetadata(context, photoId, finalMetadata)
                 if (shouldAutoSave) {
                     val date = finalMetadata.dateTaken ?: System.currentTimeMillis()
@@ -3942,7 +4009,12 @@ object GalleryManager {
         } finally {
             temp.delete()
             if (scaled !== base && !scaled.isRecycled) scaled.recycle()
-            if (base !== nativeBitmap && !base.isRecycled) base.recycle()
+            if (base !== developed && !base.isRecycled) base.recycle()
+            if (developed !== nativeBitmap && !developed.isRecycled) developed.recycle()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                gainmapResult?.gainmap?.gainmapContents?.let { if (!it.isRecycled) it.recycle() }
+            }
+            rawResult.hdrReferenceBitmap?.let { if (it !== nativeBitmap && !it.isRecycled) it.recycle() }
         }
     }
 
@@ -5233,7 +5305,7 @@ object GalleryManager {
                 suspend fun renderPersistedDng() = processor.processForHdrSources(
                     context,
                     dngFile.absolutePath,
-                    includeHdrReference = !usesLargeJpegScale(updatedMetadata) && updatedMetadata.manualHdrEffectEnabled && shouldAutoSave,
+                    includeHdrReference = updatedMetadata.manualHdrEffectEnabled && (shouldAutoSave || usesLargeJpegScale(updatedMetadata)),
                     includeHdrSidecar = !usesLargeJpegScale(updatedMetadata) && updatedMetadata.manualHdrEffectEnabled && supportsRawHdrSidecar(updatedMetadata),
                     photonHdrRatio = dngProfilePreparation.hdrRatio,
                     photonSourceToShortGain = dngProfilePreparation.finalShortGain,
@@ -5325,7 +5397,7 @@ object GalleryManager {
                     val renderStartMs = System.currentTimeMillis()
                     val inMemoryResult = processor.processDngBufferForHdrSources(
                         context = context,
-                        includeHdrReference = !usesLargeJpegScale(updatedMetadata) && updatedMetadata.manualHdrEffectEnabled && shouldAutoSave,
+                        includeHdrReference = updatedMetadata.manualHdrEffectEnabled && (shouldAutoSave || usesLargeJpegScale(updatedMetadata)),
                         includeHdrSidecar = !usesLargeJpegScale(updatedMetadata) && updatedMetadata.manualHdrEffectEnabled && supportsRawHdrSidecar(updatedMetadata),
                         photonHdrRatio = dngProfilePreparation.hdrRatio,
                         photonSourceToShortGain = dngProfilePreparation.finalShortGain,
@@ -5431,7 +5503,7 @@ object GalleryManager {
             if (usesLargeJpegScale(updatedMetadata)) {
                 dngFile.delete()
                 try {
-                    saveLargeJpegOnly(context, photoId, bitmap, updatedMetadata, photoQuality, shouldAutoSave, photoProcessor)
+                    saveLargeJpegOnly(context, photoId, bitmap, rawResult, updatedMetadata, photoQuality, shouldAutoSave, photoProcessor)
                 } finally {
                     if (!bitmap.isRecycled) bitmap.recycle()
                 }

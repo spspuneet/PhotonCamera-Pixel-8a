@@ -1027,6 +1027,7 @@ fun CameraScreen(
 
         val topBar = @Composable {
             val upscale by viewModel.rawMaxOutputScale.collectAsState()
+            val preserveZoomGrid by viewModel.rawDigitalZoomResamplingEnabled.collectAsState()
             val targetLensType = if (state.currentLensType == LensType.FRONT) LensType.BACK_MAIN else LensType.FRONT
             CameraTopBar(
                 captureMode = state.captureMode,
@@ -1044,6 +1045,8 @@ fun CameraScreen(
                     state.availableCameras.any { it.lensType == targetLensType },
                 onSwitchCameraClick = ::switchCameraWithPreviewTransition,
                 photoUpscale = upscale,
+                photoState = state,
+                preserveZoomGrid = preserveZoomGrid,
                 onPhotoUpscaleChange = viewModel::setPhotoUpscaleScale,
                 useLivePhoto = state.isLivePhotoEnabled,
                 livePhotoToggleEnabled = !state.ultraHighResolutionEnabled,

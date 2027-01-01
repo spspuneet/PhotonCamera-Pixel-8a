@@ -1763,6 +1763,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             SharingStarted.Eagerly,
             MultiFrameConfig.DEFAULT_SUPER_RESOLUTION_SCALE,
         )
+    val rawDigitalZoomResamplingEnabled: StateFlow<Boolean> = userPreferencesRepository.userPreferences
+        .map { it.rawDigitalZoomResamplingEnabled }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val rawMaxOutputScale: StateFlow<Float> = userPreferencesRepository.userPreferences
         .map {
             MultiFrameConfig.normalizeOutputScale(

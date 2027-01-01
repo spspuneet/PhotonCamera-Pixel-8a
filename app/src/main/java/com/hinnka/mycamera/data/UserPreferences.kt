@@ -185,7 +185,7 @@ class UserPreferences internal constructor(
     var rawCaptureFormat by enum("raw_capture_format", RawCaptureFormat.AUTO)
     var rawPreviewStream by enum("raw_preview_stream", RawPreviewStream.deviceDefault)
     var videoCodec by enum("video_codec", com.hinnka.mycamera.video.VideoCodec.H264)
-    var ultraHdrGainMapEnabled by bool("auto_enable_hdr_for_hdr_capture", false)
+    var ultraHdrGainMapEnabled by bool("auto_enable_hdr_for_hdr_capture_light6", true)
     var phantomMode: Boolean
         get() = false
         set(value) { /* Legacy preference intentionally ignored. */ }

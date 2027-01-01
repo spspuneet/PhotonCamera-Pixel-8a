@@ -1814,5 +1814,6 @@
     <string name="photo_upscale_title">Photo upscale</string>
     <string name="photo_upscale_value">Output scale: %1$s</string>
     <string name="photo_upscale_help">1× keeps native size. Larger values increase output dimensions, not optical zoom. Large captures are limited to 64 MP.</string>
+    <string name="photo_upscale_estimated_mp">≈ %1$.2f MP</string>
     <string name="photo_upscale_apply">Apply</string>
 </resources>

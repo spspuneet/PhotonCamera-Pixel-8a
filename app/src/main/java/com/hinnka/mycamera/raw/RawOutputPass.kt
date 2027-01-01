@@ -108,13 +108,13 @@ internal class RawOutputPass(
         )
         GLES30.glUniform1f(
             GLES30.glGetUniformLocation(activeProgram, "uPhotoContrast"),
-            if (input.unclampedLinearOutput) 0f else 0.26f,
+            if (input.unclampedLinearOutput) 0f else 0.48f,
         )
         GLES30.glUniform1f(
             GLES30.glGetUniformLocation(activeProgram, "uPhotoDetail"),
-            if (!input.unclampedLinearOutput &&
-                input.geometry?.let { it.resample && it.cropToOutputResampleRate > 1.01f } == true
-            ) input.photoDetailStrength.coerceIn(0f, 1f) else 0f,
+            if (input.unclampedLinearOutput) 0f else
+                input.photoDetailStrength.coerceIn(0f, 1f) *
+                    (if (input.geometry?.resample == true) 1f else 0.55f),
         )
         bindLanczos(activeProgram, input)
         quad.draw(activeProgram)
@@ -341,7 +341,14 @@ internal class RawOutputPass(
                     vec3 rgb = clamp(source.rgb, 0.0, 1.0);
                     float y = dot(rgb, LUMA);
                     float detail = uPhotoDetail > 0.0 ? upscaleDetail(vTexCoord) : 0.0;
-                    float tone = clamp(y + detail + uPhotoContrast * 4.0 * y * (1.0 - y) * (y - 0.5), 0.0, 1.0);
+                    // Deeper blacks, firmer midtone separation, and a gentle
+                    // upper-mid lift that fades into the highlight shoulder.
+                    float midLift = 0.044 * smoothstep(0.12, 0.40, y) *
+                        (1.0 - smoothstep(0.62, 0.96, y));
+                    float toe = 0.020 * smoothstep(0.0, 0.065, y) *
+                        (1.0 - smoothstep(0.07, 0.26, y));
+                    float tone = clamp(y + detail + midLift - toe +
+                        uPhotoContrast * 4.0 * y * (1.0 - y) * (y - 0.46), 0.0, 1.0);
                     float gain = tone / max(y, 0.00001);
                     if (gain > 1.0) {
                         gain = min(gain, 1.0 / max(max(rgb.r, max(rgb.g, rgb.b)), 0.00001));
@@ -351,7 +358,7 @@ internal class RawOutputPass(
                     float grey = dot(rgb, LUMA);
                     vec3 chroma = rgb - vec3(grey);
                     float spread = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
-                    float boost = 0.08 * (1.0 - smoothstep(0.20, 0.60, spread)) *
+                    float boost = 0.19 * (1.0 - smoothstep(0.16, 0.53, spread)) *
                         smoothstep(0.06, 0.25, grey) * (1.0 - smoothstep(0.75, 0.96, grey));
                     float positive = max(max(chroma.r, max(chroma.g, chroma.b)), 0.00001);
                     float negative = max(-min(chroma.r, min(chroma.g, chroma.b)), 0.00001);

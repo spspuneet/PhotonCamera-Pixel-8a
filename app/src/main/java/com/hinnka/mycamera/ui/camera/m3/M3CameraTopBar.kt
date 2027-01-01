@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hinnka.mycamera.R
+import com.hinnka.mycamera.camera.CameraState
 import com.hinnka.mycamera.ui.camera.UpscaleSliderDialog
 import com.hinnka.mycamera.ui.camera.upscaleLabel
 import com.hinnka.mycamera.ui.camera.autoRotate
@@ -95,6 +96,8 @@ internal fun M3CameraTopBar(
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
     photoUpscale: Float = 1f,
+    photoState: CameraState? = null,
+    preserveZoomGrid: Boolean = false,
     onPhotoUpscaleChange: (Float) -> Unit = {},
 ) {
     if (captureMode == CaptureMode.VIDEO) {
@@ -118,7 +121,7 @@ internal fun M3CameraTopBar(
 
     var showUpscaleSlider by remember { mutableStateOf(false) }
     if (showUpscaleSlider) {
-        UpscaleSliderDialog(photoUpscale, { showUpscaleSlider = false }, onPhotoUpscaleChange)
+        UpscaleSliderDialog(photoUpscale, photoState, preserveZoomGrid, { showUpscaleSlider = false }, onPhotoUpscaleChange)
     }
     val colorScheme = MaterialTheme.colorScheme
     Row(
