@@ -50,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hinnka.mycamera.R
+import com.hinnka.mycamera.ui.camera.UpscaleSliderDialog
+import com.hinnka.mycamera.ui.camera.upscaleLabel
 import com.hinnka.mycamera.ui.camera.autoRotate
 import com.hinnka.mycamera.ui.camera.formatRecordingDuration
 import com.hinnka.mycamera.ui.camera.videoStabilizationModeLabel
@@ -91,7 +93,9 @@ internal fun M3CameraTopBar(
     onVideoResolutionClick: () -> Unit,
     onVideoFpsClick: () -> Unit,
     onSettingsClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    photoUpscale: Float = 1f,
+    onPhotoUpscaleChange: (Float) -> Unit = {},
 ) {
     if (captureMode == CaptureMode.VIDEO) {
         M3VideoTopBar(
@@ -112,6 +116,10 @@ internal fun M3CameraTopBar(
         return
     }
 
+    var showUpscaleSlider by remember { mutableStateOf(false) }
+    if (showUpscaleSlider) {
+        UpscaleSliderDialog(photoUpscale, { showUpscaleSlider = false }, onPhotoUpscaleChange)
+    }
     val colorScheme = MaterialTheme.colorScheme
     Row(
         modifier = modifier
@@ -216,16 +224,16 @@ internal fun M3CameraTopBar(
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 M3TopBarIconButton(
-                    selected = false,
-                    enabled = cameraSwitchEnabled,
-                    onClick = onSwitchCameraClick,
-                    contentDescription = stringResource(R.string.switch_camera)
+                    selected = photoUpscale > 1f,
+                    onClick = { showUpscaleSlider = true },
+                    contentDescription = stringResource(R.string.photo_upscale_title)
                 ) { tint ->
-                    Icon(
-                        imageVector = AppIcons.Cameraswitch,
-                        contentDescription = stringResource(R.string.switch_camera),
-                        tint = tint,
-                        modifier = Modifier.size(18.dp).autoRotate()
+                    Text(
+                        text = upscaleLabel(photoUpscale),
+                        color = tint,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        modifier = Modifier.autoRotate()
                     )
                 }
 

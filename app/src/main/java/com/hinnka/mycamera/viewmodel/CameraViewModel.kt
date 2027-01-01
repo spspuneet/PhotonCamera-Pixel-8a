@@ -1083,6 +1083,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         update: CameraFeatureUpdate,
         reconfigureCameraIfNeeded: Boolean = true,
     ) {
+        if (update.monochromeMode?.value == true || update.useMultipleExposure?.value == true) return
         val prefs = userPreferencesRepository.userPreferences.first()
         // This preference read can suspend after the user has requested a mode switch.
         if (update.ultraHighResolution != null) {
@@ -3405,6 +3406,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setUseMultipleExposure(enabled: Boolean) {
+        if (enabled) return
         viewModelScope.launch {
             applyCameraFeatureUpdate(
                 CameraFeatureUpdate(useMultipleExposure = SettingValue(enabled))
@@ -4367,7 +4369,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val current = state.value
         if (!mode.isAvailable || !current.canSwitchShootingMode()) return
         if (ultraHighResolution && (mode != CaptureMode.PHOTO || !current.ultraHighResolutionSupported)) return
-        if (monochrome && (mode != CaptureMode.PHOTO || !current.isRawSupported)) return
+        if (monochrome) return
         shootingModeSwitchJob?.cancel()
         val targetMonochrome = mode == CaptureMode.PHOTO && !ultraHighResolution && monochrome
         val standardRaw = when {
@@ -4485,7 +4487,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setPhotoPreviewStabilizationEnabled(enabled: Boolean) {
-        cameraController.setPhotoPreviewStabilizationEnabled(enabled)
+        cameraController.setPhotoPreviewStabilizationEnabled(false)
         val resolvedEnabled = state.value.photoPreviewStabilizationEnabled
         viewModelScope.launch {
             userPreferencesRepository.update { photoPreviewStabilizationEnabled = resolvedEnabled }

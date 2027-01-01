@@ -161,7 +161,9 @@ class UserPreferences internal constructor(
     var shutterSoundFileName by nullableString("shutter_sound_file_name")
     var burstSoundFileName by nullableString("burst_sound_file_name")
     var zoomDisplayMode by string("zoom_display_mode", "FOCAL_LENGTH")
-    var useMultipleExposure by bool("use_multiple_exposure", false)  // 是否启用多重曝光
+    var useMultipleExposure: Boolean
+        get() = false
+        set(value) { /* Removed capture mode. Legacy preferences cannot reactivate it. */ }
     var rawDigitalZoomResamplingEnabled by bool("raw_digital_zoom_resampling_enabled", false)
     var useLivePhoto by bool("use_live_photo", false)  // 是否启用 Live Photo (Motion Photo)
     var livePhotoFormat by enum("live_photo_format", LivePhotoFormat.AUTO)
@@ -177,7 +179,9 @@ class UserPreferences internal constructor(
     var videoLogLutMode by enum("video_log_lut_mode", VideoLogLutMode.MONITOR_ONLY)
     var videoBitrate by enum("video_bitrate", VideoBitratePreset.P1)
     var oppoSuperStabilizationEnabled by bool("oppo_super_stabilization_enabled", false)
-    var photoPreviewStabilizationEnabled by bool("photo_preview_stabilization_enabled", false)
+    var photoPreviewStabilizationEnabled: Boolean
+        get() = false
+        set(value) { /* Photo preview stabilization is disabled. */ }
     var rawCaptureFormat by enum("raw_capture_format", RawCaptureFormat.AUTO)
     var rawPreviewStream by enum("raw_preview_stream", RawPreviewStream.deviceDefault)
     var videoCodec by enum("video_codec", com.hinnka.mycamera.video.VideoCodec.H264)
@@ -532,9 +536,9 @@ class UserPreferences internal constructor(
     val effectiveUseJpgMax: Boolean
         get() = useJpgMax && !useRaw && !monochromeModeEnabled && !useMultipleExposure
     /** 独立黑白模式开关（与照片 / 专业 / 超清同级，不继承专业模式渲染引擎）。 */
-    var monochromeModeEnabled: Boolean by stored({ p ->
-        p[K.MONOCHROME_MODE_ENABLED] ?: false
-    }) { p, v -> p[K.MONOCHROME_MODE_ENABLED] = v }
+    var monochromeModeEnabled: Boolean
+        get() = false
+        set(value) { /* Removed capture mode. */ }
     /** 黑白模式多帧融合帧数（1 = 单帧亮度优先去马赛克，2..20 = Sabre 多帧融合）。 */
     var monochromeFrameCount: Int by stored({ p ->
         MonochromeConfig.normalizeFrameCount(

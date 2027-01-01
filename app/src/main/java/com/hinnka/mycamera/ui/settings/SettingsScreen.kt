@@ -391,13 +391,9 @@ fun SettingsScreen(
     var enableLogicalMultiCameraDiscovery by rememberPreference(UserPreferences::enableLogicalMultiCameraDiscovery)
     val logicalCameraBindingWhitelist by preferenceValue { it.logicalCameraBindingWhitelist }
     val jpgMultiFrameDenoiseFrameCount by preferenceValue { it.jpgMultiFrameDenoiseFrameCount }
-    val monochromeFrameCount by preferenceValue { it.monochromeFrameCount }
-    val monochromeOpticalFilter by preferenceValue { it.monochromeOpticalFilter }
-    val monochromeToneStyle by preferenceValue { it.monochromeToneStyle }
     val jpgMultiFrameDenoiseOutputScale by viewModel.jpgMultiFrameDenoiseOutputScale.collectAsState()
     val hdrPlusBracketExposureEnabled by preferenceValue { it.hdrPlusBracketExposureEnabled }
     val mlAeMaxHdrRatio by preferenceValue { it.mlAeMaxHdrRatio }
-    var multipleExposureCount by rememberPreference(UserPreferences::multipleExposureCount)
     var enableDevelopAnimation by rememberPreference(UserPreferences::enableDevelopAnimation)
     var autoRotateEnabled by rememberPreference(UserPreferences::autoRotateEnabled)
     val developAnimationStyle by preferenceValue { it.developAnimationStyle }
@@ -1105,24 +1101,6 @@ fun SettingsScreen(
                             onCheckedChange = { focusMagnifierEnabled = it }
                         )
 
-                        HorizontalDivider(
-                            color = Color.White.copy(alpha = 0.1f),
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
-
-
-                        SwitchSettingItem(
-                            title = stringResource(
-                                R.string.settings_photo_preview_stabilization
-                            ),
-                            description = stringResource(
-                                R.string.settings_photo_preview_stabilization_description
-                            ),
-                            checked = state.photoPreviewStabilizationEnabled,
-                            onCheckedChange = viewModel::setPhotoPreviewStabilizationEnabled,
-                            enabled = viewModel.realtimeStabilizationCoordinator
-                                .isCurrentCameraSupported,
-                        )
                     }
                 }
 
@@ -1417,25 +1395,6 @@ fun SettingsScreen(
                             onCheckedChange = { mirrorFrontCamera = it }
                         )
 
-                        HorizontalDivider(
-                            color = Color.White.copy(alpha = 0.1f),
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
-
-                        QualityLevelSetting(
-                            title = stringResource(R.string.settings_multiple_exposure_count),
-                            description = stringResource(R.string.settings_multiple_exposure_count_description),
-                            levels = listOf(
-                                2 to "2",
-                                3 to "3",
-                                4 to "4",
-                                5 to "5",
-                                6 to "6"
-                            ),
-                            currentLevel = multipleExposureCount,
-                            onLevelSelected = { multipleExposureCount = it },
-                            infoText = stringResource(R.string.settings_info_multiple_exposure)
-                        )
 
                         HorizontalDivider(
                             color = Color.White.copy(alpha = 0.1f),
@@ -2105,46 +2064,7 @@ fun SettingsScreen(
 
                 SettingsPage.PROFESSIONAL_MODE -> Unit
 
-                SettingsPage.MONOCHROME_MODE -> {
-                    SettingsSection(
-                        title = stringResource(R.string.settings_section_monochrome_mode),
-                        showTitle = false,
-                    ) {
-                        RawTuningSlider(
-                            lensId = null,
-                            title = stringResource(R.string.settings_monochrome_frame_count),
-                            description = stringResource(R.string.settings_monochrome_frame_count_description),
-                            value = monochromeFrameCount.toFloat(),
-                            valueRange = MonochromeConfig.MIN_FRAME_COUNT.toFloat()..
-                                MonochromeConfig.MAX_FRAME_COUNT.toFloat(),
-                            resetValue = MonochromeConfig.DEFAULT_FRAME_COUNT.toFloat(),
-                            onCommit = { count ->
-                                viewModel.setMonochromeFrameCount(
-                                    count?.roundToInt() ?: MonochromeConfig.DEFAULT_FRAME_COUNT,
-                                )
-                            },
-                            integerValue = true,
-                        )
-
-                        HorizontalDivider(
-                            color = Color.White.copy(alpha = 0.1f),
-                            modifier = Modifier.padding(vertical = 16.dp),
-                        )
-
-                        MonochromeToneStyleSelector(
-                            selectedStyle = monochromeToneStyle,
-                            onStyleSelected = viewModel::setMonochromeToneStyle,
-                            showHeader = true,
-                        )
-
-                        Spacer(modifier = Modifier.height(16.dp))
-
-                        MonochromeOpticalFilterSelector(
-                            selectedFilter = monochromeOpticalFilter,
-                            onFilterSelected = viewModel::setMonochromeOpticalFilter,
-                        )
-                    }
-                }
+                SettingsPage.MONOCHROME_MODE -> Unit
 
                 SettingsPage.ULTRA_HIGH_RESOLUTION_MODE -> {
                     UltraHighResolutionSettings(
@@ -2746,7 +2666,6 @@ private fun SettingsCategoryOverview(
             title = stringResource(R.string.settings_section_capture_storage),
             description = listOf(
                 stringResource(R.string.settings_top_sheet_aspect_ratios),
-                stringResource(R.string.settings_multiple_exposure_count),
                 stringResource(R.string.settings_photo_quality),
                 stringResource(R.string.settings_auto_save),
                 stringResource(R.string.settings_save_location)
@@ -2790,18 +2709,6 @@ private fun SettingsCategoryOverview(
             onClick = { onPageSelected(SettingsPage.PHOTO_MODE) }
         )
 
-        SettingsCategoryDivider()
-
-        NavigationSettingItem(
-            title = stringResource(R.string.settings_section_monochrome_mode),
-            description = listOf(
-                stringResource(R.string.settings_monochrome_frame_count),
-                stringResource(R.string.monochrome_tone_curve),
-                stringResource(R.string.monochrome_optical_filter),
-            ).joinToString(" · "),
-            infoText = stringResource(R.string.settings_info_monochrome_mode),
-            onClick = { onPageSelected(SettingsPage.MONOCHROME_MODE) }
-        )
 
         if (UltraHighResolutionProfiles.isSupportedDevice()) {
             SettingsCategoryDivider()

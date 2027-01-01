@@ -296,8 +296,7 @@ fun CameraScreen(
     val currentBaselineRecipeParams by viewModel.currentBaselineRecipeParams.collectAsState()
     val categoryOrder by preferenceValue { it.categoryOrder }
     val useJpgMax by preferenceValue { it.useJpgMax }
-    val multipleExposurePreferred by preferenceValue { it.useMultipleExposure }
-    val useMultipleExposure = multipleExposurePreferred && !state.ultraHighResolutionEnabled
+    val useMultipleExposure = false
     val useRawMax by preferenceValue { it.useRawMax }
     val ultraHdrEnabled by preferenceValue { it.ultraHdrGainMapEnabled }
     val enableDevelopAnimation by preferenceValue { it.enableDevelopAnimation }
@@ -791,6 +790,7 @@ fun CameraScreen(
     }
 
     fun setShootingModeWithPreviewTransition(mode: CameraShootingMode) {
+        if (mode == CameraShootingMode.MONOCHROME || mode == CameraShootingMode.PROFESSIONAL) return
         if ((mode == CameraShootingMode.PROFESSIONAL || mode == CameraShootingMode.MONOCHROME) &&
             !state.isRawSupported
         ) return
@@ -1026,6 +1026,7 @@ fun CameraScreen(
         val viewfinderTopOverlayPadding = (topBarBottom - viewfinderTop).coerceAtLeast(0.dp)
 
         val topBar = @Composable {
+            val upscale by viewModel.rawMaxOutputScale.collectAsState()
             val targetLensType = if (state.currentLensType == LensType.FRONT) LensType.BACK_MAIN else LensType.FRONT
             CameraTopBar(
                 captureMode = state.captureMode,
@@ -1042,6 +1043,8 @@ fun CameraScreen(
                     !previewTransitionActive && !lensSwitchTransition.isActive &&
                     state.availableCameras.any { it.lensType == targetLensType },
                 onSwitchCameraClick = ::switchCameraWithPreviewTransition,
+                photoUpscale = upscale,
+                onPhotoUpscaleChange = viewModel::setPhotoUpscaleScale,
                 useLivePhoto = state.isLivePhotoEnabled,
                 livePhotoToggleEnabled = !state.ultraHighResolutionEnabled,
                 onLivePhotoToggle = { viewModel.setUseLivePhoto(!state.useLivePhoto) },
@@ -1508,8 +1511,7 @@ fun CameraScreen(
                             } else {
                                 previewSize
                             },
-                            photoPreviewStabilizationEnabled =
-                                state.isPhotoPreviewStabilizationEnabled,
+                            photoPreviewStabilizationEnabled = false,
                             videoPreviewStabilizationEnabled =
                                 state.videoConfig.stabilizationMode ==
                                     VideoStabilizationMode.ENHANCED,
@@ -1557,17 +1559,6 @@ fun CameraScreen(
                     Box(
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        multipleExposureState.previewBitmap?.takeIf { useMultipleExposure && state.captureMode.isPhoto }?.let { previewBitmap ->
-                            Image(
-                                bitmap = previewBitmap.asImageBitmap(),
-                                contentDescription = null,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .autoRotate(matchParentSize = true),
-                                alpha = multipleExposureState.previewOverlayAlpha,
-                                contentScale = ContentScale.Crop
-                            )
-                        }
 
                         // 实时直方图 (Overlaid on preview if enabled)
                         if (isPhotoStyleMode && state.histogram != null && showHistogram) {
@@ -1671,43 +1662,6 @@ fun CameraScreen(
                             )
                         }
 
-                        if (useMultipleExposure && state.captureMode.isPhoto) {
-                            if (isM3Ui) {
-                                M3MultipleExposureOverlay(
-                                    state = multipleExposureState,
-                                    onFinish = { viewModel.finishMultipleExposureSession() },
-                                    onUndo = { viewModel.undoLastMultipleExposureFrame() },
-                                    onCancel = { viewModel.cancelMultipleExposureSession() },
-                                    onFrameOpacityChange = { frameIndex, opacity ->
-                                        viewModel.setMultipleExposureFrameOpacity(frameIndex, opacity)
-                                    },
-                                    onNextFrameOpacityChange = { opacity ->
-                                        viewModel.setMultipleExposureNextFrameOpacity(opacity)
-                                    },
-                                    onResetOpacities = { viewModel.resetMultipleExposureOpacities() },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(top = overlayTopPadding)
-                                )
-                            } else {
-                                MultipleExposureOverlay(
-                                    state = multipleExposureState,
-                                    onFinish = { viewModel.finishMultipleExposureSession() },
-                                    onUndo = { viewModel.undoLastMultipleExposureFrame() },
-                                    onCancel = { viewModel.cancelMultipleExposureSession() },
-                                    onFrameOpacityChange = { frameIndex, opacity ->
-                                        viewModel.setMultipleExposureFrameOpacity(frameIndex, opacity)
-                                    },
-                                    onNextFrameOpacityChange = { opacity ->
-                                        viewModel.setMultipleExposureNextFrameOpacity(opacity)
-                                    },
-                                    onResetOpacities = { viewModel.resetMultipleExposureOpacities() },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(top = overlayTopPadding)
-                                )
-                            }
-                        }
 
                     }
 
@@ -1999,6 +1953,11 @@ fun CameraScreen(
                 onCaptureModeSelected = ::setShootingModeWithPreviewTransition,
                 modeSwitchEnabled = !previewTransitionActive && !lensSwitchTransition.isActive,
                 onCaptureTap = onCaptureTapAction,
+                cameraSwitchEnabled = !state.videoRecordingState.isRecording &&
+                    !state.videoRecordingState.isProcessing &&
+                    !previewTransitionActive && !lensSwitchTransition.isActive &&
+                    state.availableCameras.any { it.lensType == (if (state.currentLensType == LensType.FRONT) LensType.BACK_MAIN else LensType.FRONT) },
+                onSwitchCameraClick = ::switchCameraWithPreviewTransition,
                 onGalleryClick = {
                     onGalleryClick()
                 },
@@ -2709,16 +2668,13 @@ private fun Controls(
     onCaptureModeSelected: (CameraShootingMode) -> Unit,
     modeSwitchEnabled: Boolean,
     onCaptureTap: () -> Unit,
+    cameraSwitchEnabled: Boolean,
+    onSwitchCameraClick: () -> Unit,
     onGalleryClick: () -> Unit,
     sideControlInset: Dp?,
     shutterLift: Dp = 0.dp,
     modifier: Modifier = Modifier.fillMaxSize()
 ) {
-    val upscale by viewModel.rawMaxOutputScale.collectAsState()
-    var showUpscaleSlider by remember { mutableStateOf(false) }
-    if (showUpscaleSlider && state.captureMode != CaptureMode.VIDEO) {
-        UpscaleSliderDialog(upscale, { showUpscaleSlider = false }, viewModel::setPhotoUpscaleScale)
-    }
     val captureButtonStyle by preferenceValue { it.captureButtonStyle }
     val captureButtonColor by preferenceValue { it.captureButtonColor }
     val captureButtonImagePath by preferenceValue { it.captureButtonImagePath }
@@ -2868,22 +2824,20 @@ private fun Controls(
 
                 if (state.captureMode != CaptureMode.VIDEO) {
                     PhysicalButton(
-                        onClick = { showUpscaleSlider = true },
-                        enabled = !isProcessing,
+                        onClick = onSwitchCameraClick,
+                        enabled = cameraSwitchEnabled && !isProcessing,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(end = filterEndInset)
                             .size(width = filterWidth, height = CameraControlsLayoutDefaults.SideButtonSize)
-                            .autoRotate()
-                            .semantics { selected = upscale > 1f },
+                            .autoRotate(),
                         shape = CircleShape
                     ) {
-                        Text(
-                            text = upscaleLabel(upscale),
-                            color = (if (upscale > 1f) AccentColor else Color.White).copy(
-                                alpha = if (isProcessing) 0.35f else 1f
-                            ),
-                            fontSize = 12.sp
+                        Icon(
+                            imageVector = AppIcons.Cameraswitch,
+                            contentDescription = stringResource(R.string.switch_camera),
+                            tint = Color.White.copy(alpha = if (cameraSwitchEnabled && !isProcessing) 1f else 0.35f),
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
@@ -2903,7 +2857,6 @@ private fun Controls(
                             state.captureMode == CaptureMode.PORTRAIT && CaptureMode.PORTRAIT.isAvailable ->
                                 CameraShootingMode.PORTRAIT
                             state.ultraHighResolutionEnabled -> CameraShootingMode.ULTRA_HIGH_RESOLUTION
-                            state.isMonochromeMode -> CameraShootingMode.MONOCHROME
                             else -> CameraShootingMode.PHOTO
                         },
                         professionalModeEnabled = state.isRawSupported,
@@ -3269,7 +3222,7 @@ private fun CaptureModeSwitcher(
     val modes = remember(showUltraHighResolution) {
         CameraShootingMode.entries.filter { mode ->
             when (mode) {
-                CameraShootingMode.PROFESSIONAL -> false
+                CameraShootingMode.PROFESSIONAL, CameraShootingMode.MONOCHROME -> false
                 CameraShootingMode.PORTRAIT -> CaptureMode.PORTRAIT.isAvailable
                 CameraShootingMode.ULTRA_HIGH_RESOLUTION -> showUltraHighResolution
                 else -> true

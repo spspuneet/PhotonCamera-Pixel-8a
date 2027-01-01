@@ -56,7 +56,9 @@ fun CameraTopBar(
     onVideoResolutionClick: () -> Unit,
     onVideoFpsClick: () -> Unit,
     onSettingsClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    photoUpscale: Float = 1f,
+    onPhotoUpscaleChange: (Float) -> Unit = {},
 ) {
     if (captureMode == CaptureMode.VIDEO) {
         VideoTopBar(
@@ -76,6 +78,10 @@ fun CameraTopBar(
         return
     }
 
+    var showUpscaleSlider by remember { mutableStateOf(false) }
+    if (showUpscaleSlider) {
+        UpscaleSliderDialog(photoUpscale, { showUpscaleSlider = false }, onPhotoUpscaleChange)
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -141,14 +147,14 @@ fun CameraTopBar(
 
         PhysicalButton(
             modifier = Modifier.size(36.dp),
-            onClick = onSwitchCameraClick,
-            enabled = cameraSwitchEnabled
+            onClick = { showUpscaleSlider = true }
         ) {
-            Icon(
-                imageVector = AppIcons.Cameraswitch,
-                contentDescription = stringResource(R.string.switch_camera),
-                modifier = Modifier.size(20.dp).autoRotate(),
-                tint = Color.White.copy(alpha = if (cameraSwitchEnabled) 1f else 0.3f)
+            Text(
+                text = upscaleLabel(photoUpscale),
+                color = if (photoUpscale > 1f) AccentColor else Color.White,
+                fontSize = 11.sp,
+                maxLines = 1,
+                modifier = Modifier.autoRotate()
             )
         }
 

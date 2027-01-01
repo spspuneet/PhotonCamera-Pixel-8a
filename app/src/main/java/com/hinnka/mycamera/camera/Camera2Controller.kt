@@ -7405,7 +7405,8 @@ class Camera2Controller(private val context: Context) {
         grain: Float? = null,
         reconfigureCaptureOutputIfNeeded: Boolean = true,
     ) {
-        requestedRawCaptureEnabled = enabled || _state.value.useRaw
+        if (enabled) return
+        requestedRawCaptureEnabled = _state.value.useRaw
         _state.update { current ->
             current.copy(
                 monochromeModeEnabled = enabled,
@@ -9276,6 +9277,7 @@ class Camera2Controller(private val context: Context) {
     }
 
     fun setPhotoPreviewStabilizationEnabled(enabled: Boolean) {
+        if (enabled) return
         if (_state.value.ultraHighResolutionEnabled) {
             _state.update { it.copy(photoPreviewStabilizationEnabled = enabled) }
             return
@@ -9760,7 +9762,7 @@ class Camera2Controller(private val context: Context) {
     }
 
     fun setUseMultipleExposure(useMultipleExposure: Boolean) {
-        _state.update { it.copy(useMultipleExposure = useMultipleExposure) }
+        _state.update { it.copy(useMultipleExposure = false) }
     }
 
     fun onHdrBracketFramesCollected() {

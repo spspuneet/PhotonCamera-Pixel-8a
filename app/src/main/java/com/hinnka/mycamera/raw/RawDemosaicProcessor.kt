@@ -7889,7 +7889,8 @@ class RawDemosaicProcessor {
         } else {
             1f
         }
-        val curveStrength = RawSharpeningDefaults.normalize(sharpeningValue) * finishScale
+        val daylightAcutance = 1f + 0.38f * MgcFullResolutionDenoise.daylightDetailWeight(metadata.iso)
+        val curveStrength = RawSharpeningDefaults.normalize(sharpeningValue * daylightAcutance) * finishScale
         val effectiveStrength = curveStrength * sharpenTuning.strengthScale
         val guided = mgcSharpen.guided.isPrepared
         val bypass = effectiveStrength == 0f && !guided

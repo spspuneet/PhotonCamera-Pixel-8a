@@ -162,16 +162,13 @@ internal fun M3CaptureDock(
     onCaptureModeSelected: (CameraShootingMode) -> Unit,
     modeSwitchEnabled: Boolean,
     onCaptureTap: () -> Unit,
+    cameraSwitchEnabled: Boolean,
+    onSwitchCameraClick: () -> Unit,
     onGalleryClick: () -> Unit,
     sideControlInset: Dp?,
     shutterLift: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
-    val upscale by viewModel.rawMaxOutputScale.collectAsState()
-    var showUpscaleSlider by remember { mutableStateOf(false) }
-    if (showUpscaleSlider && state.captureMode != CaptureMode.VIDEO) {
-        UpscaleSliderDialog(upscale, { showUpscaleSlider = false }, viewModel::setPhotoUpscaleScale)
-    }
     val captureButtonStyle by preferenceValue { it.captureButtonStyle }
     val captureButtonColor by preferenceValue { it.captureButtonColor }
     val captureButtonImagePath by preferenceValue { it.captureButtonImagePath }
@@ -324,17 +321,21 @@ internal fun M3CaptureDock(
                 }
 
                 if (state.captureMode != CaptureMode.VIDEO) {
-                    M3LookToggleButton(
-                        isOpen = upscale > 1f,
-                        enabled = !isProcessing,
-                        label = upscaleLabel(upscale),
-                        onClick = { showUpscaleSlider = true },
+                    FilledTonalIconButton(
+                        onClick = onSwitchCameraClick,
+                        enabled = cameraSwitchEnabled && !isProcessing,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(end = sideInset)
                             .size(width = sideWidth, height = M3SideActionSize)
                             .autoRotate()
-                    )
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Cameraswitch,
+                            contentDescription = stringResource(R.string.switch_camera),
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             }
 
@@ -355,7 +356,6 @@ internal fun M3CaptureDock(
                             state.captureMode == CaptureMode.PORTRAIT && CaptureMode.PORTRAIT.isAvailable ->
                                 CameraShootingMode.PORTRAIT
                             state.ultraHighResolutionEnabled -> CameraShootingMode.ULTRA_HIGH_RESOLUTION
-                            state.isMonochromeMode -> CameraShootingMode.MONOCHROME
                             else -> CameraShootingMode.PHOTO
                         },
                         professionalModeEnabled = state.isRawSupported,
@@ -861,7 +861,7 @@ private fun M3CaptureModeSwitcher(
     val modes = remember(showUltraHighResolution) {
         CameraShootingMode.entries.filter { mode ->
             when (mode) {
-                CameraShootingMode.PROFESSIONAL -> false
+                CameraShootingMode.PROFESSIONAL, CameraShootingMode.MONOCHROME -> false
                 CameraShootingMode.PORTRAIT -> CaptureMode.PORTRAIT.isAvailable
                 CameraShootingMode.ULTRA_HIGH_RESOLUTION -> showUltraHighResolution
                 else -> true

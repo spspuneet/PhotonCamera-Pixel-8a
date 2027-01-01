@@ -290,25 +290,11 @@ fun CameraTopSheet(
                                 enabled = !ultraHighResolutionEnabled,
                                 modifier = itemModifier
                             )
-                            QuickSettingToggle(
-                                title = stringResource(R.string.settings_use_multiple_exposure),
-                                checked = useMultipleExposure,
-                                onCheckedChange = onMultipleExposureToggle,
-                                enabled = !ultraHighResolutionEnabled,
-                                modifier = itemModifier
-                            )
                         }
                         QuickSettingToggle(
                             title = stringResource(R.string.settings_ultra_hdr_gain_map),
                             checked = ultraHdrEnabled,
                             onCheckedChange = onUltraHdrToggle,
-                            modifier = itemModifier
-                        )
-                        QuickSettingToggle(
-                            title = stringResource(R.string.camera_preview_stabilization),
-                            checked = photoPreviewStabilizationEnabled,
-                            onCheckedChange = onPhotoPreviewStabilizationChange,
-                            enabled = photoPreviewStabilizationAvailable,
                             modifier = itemModifier
                         )
                     }

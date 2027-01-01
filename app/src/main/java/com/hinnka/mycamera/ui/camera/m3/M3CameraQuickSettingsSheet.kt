@@ -454,13 +454,6 @@ private fun M3QuickSettingsSheetContent(
                             enabled = !uiState.ultraHighResolutionEnabled,
                             modifier = Modifier.weight(1f)
                         )
-                        M3ExpressiveToggleCard(
-                            title = stringResource(R.string.settings_use_multiple_exposure),
-                            checked = uiState.useMultipleExposure,
-                            onCheckedChange = actions.onMultipleExposureToggle,
-                            enabled = !uiState.ultraHighResolutionEnabled,
-                            modifier = Modifier.weight(1f)
-                        )
                     }
                 }
 
@@ -469,13 +462,6 @@ private fun M3QuickSettingsSheetContent(
                         title = stringResource(R.string.settings_ultra_hdr_gain_map),
                         checked = uiState.ultraHdrEnabled,
                         onCheckedChange = actions.onUltraHdrToggle,
-                        modifier = Modifier.weight(1f)
-                    )
-                    M3ExpressiveToggleCard(
-                        title = stringResource(R.string.camera_preview_stabilization),
-                        checked = uiState.photoPreviewStabilizationEnabled,
-                        onCheckedChange = actions.onPhotoPreviewStabilizationChange,
-                        enabled = uiState.photoPreviewStabilizationAvailable,
                         modifier = Modifier.weight(1f)
                     )
                 }

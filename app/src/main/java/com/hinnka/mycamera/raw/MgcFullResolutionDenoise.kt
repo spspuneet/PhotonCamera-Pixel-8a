@@ -236,8 +236,8 @@ internal object MgcFullResolutionDenoise {
                 // filtering slightly on high-confidence daylight captures.
                 strength = FloatArray(lumaTuning.strength.size) { level ->
                     lumaTuning.strength[level] * (1f - daylight * when (level) {
-                        0 -> 0.12f
-                        1 -> 0.06f
+                        0 -> 0.28f
+                        1 -> 0.13f
                         else -> 0f
                     })
                 },
@@ -246,7 +246,7 @@ internal object MgcFullResolutionDenoise {
                 laplacianAmount = laplacianStrength(effectiveSnr, effectiveLumaScale),
                 laplacianProtection = daylight,
                 // Default stack denoise can run before final development; enhance only once.
-                laplacianDetail = if (enhanceDetail) 0.22f * daylight *
+                laplacianDetail = if (enhanceDetail) 0.28f * daylight *
                     (effectiveLumaScale * 2f).coerceIn(0f, 1f) else 0f,
             )
         } else null

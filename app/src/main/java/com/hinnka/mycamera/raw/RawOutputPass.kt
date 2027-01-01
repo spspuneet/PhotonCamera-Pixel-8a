@@ -311,11 +311,11 @@ internal class RawOutputPass(
                 float d = sampleLuma(uv - vec2(0.0, p.y));
                 float range = max(center, max(max(a,b), max(c,d))) - min(center, min(min(a,b), min(c,d)));
                 float residual = center - 0.25 * (a+b+c+d);
-                float gate = smoothstep(0.009, 0.035, range) *
+                float gate = smoothstep(0.007, 0.025, range) *
                     (1.0 - smoothstep(0.18, 0.38, range)) *
                     smoothstep(0.06, 0.24, center) *
                     (1.0 - smoothstep(0.78, 0.97, center));
-                return clamp(residual * 0.18 * gate * uPhotoDetail, -0.012, 0.012);
+                return clamp(residual * 0.48 * gate * uPhotoDetail, -0.024, 0.024);
             }
 
             void main() {

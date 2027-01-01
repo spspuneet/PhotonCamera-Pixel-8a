@@ -227,6 +227,7 @@ internal fun M3CameraLayout(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val upscale by viewModel.rawMaxOutputScale.collectAsState()
     val isVideoMode = state.captureMode == CaptureMode.VIDEO
     val isProShootingMode = false
     val density = LocalDensity.current
@@ -474,6 +475,8 @@ internal fun M3CameraLayout(
             onTimerToggle = { viewModel.toggleTimer() },
             cameraSwitchEnabled = canSwitchCamera,
             onSwitchCameraClick = onSwitchCamera,
+            photoUpscale = upscale,
+            onPhotoUpscaleChange = viewModel::setPhotoUpscaleScale,
             useLivePhoto = state.isLivePhotoEnabled,
             livePhotoToggleEnabled = !state.ultraHighResolutionEnabled,
             onLivePhotoToggle = { viewModel.setUseLivePhoto(!state.useLivePhoto) },
@@ -806,6 +809,8 @@ internal fun M3CameraLayout(
                     onCaptureModeSelected = onCaptureModeSelected,
                     modeSwitchEnabled = modeSwitchEnabled,
                     onCaptureTap = onCaptureTap,
+                    cameraSwitchEnabled = canSwitchCamera,
+                    onSwitchCameraClick = onSwitchCamera,
                     onGalleryClick = onGalleryClick,
                     sideControlInset = if (isXpan) {
                         ((xpanSideWidth - 52.dp) / 2).coerceAtLeast(0.dp)
