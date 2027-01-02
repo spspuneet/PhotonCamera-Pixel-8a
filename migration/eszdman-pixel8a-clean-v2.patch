@@ -1,0 +1,431 @@
+From f208bb27325eda5adccaec63d7d0d14495e7513b Mon Sep 17 00:00:00 2001
+From: PhotonCamera Pixel 8a development <spspuneet@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 11:56:00 +0530
+Subject: [PATCH] Clean upstream Pixel 8a preset and still photo scaling only
+
+---
+ .../main/assets/pixel8a_quality_defaults.json | 103 ++++++++++++++++++
+ app/src/main/cpp/android/postCapture.cpp      |  16 ++-
+ .../main/cpp/postpipeline/PostPipeline.cpp    |   8 +-
+ .../main/cpp/postpipeline/PostRenderer.cpp    |  11 +-
+ .../postpipeline/nodes/CaptureSceneLuma.cpp   |  14 ++-
+ .../photoncamera/app/PhotonCamera.java        |   1 +
+ .../photoncamera/settings/Pixel8aPreset.java  |  39 +++++++
+ .../ui/settings/SettingsActivity.java         |  29 +++++
+ .../TunableSeekBarPreference.java             |  20 ++++
+ 9 files changed, 232 insertions(+), 9 deletions(-)
+ create mode 100644 app/src/main/assets/pixel8a_quality_defaults.json
+ create mode 100644 app/src/main/java/com/particlesdevs/photoncamera/settings/Pixel8aPreset.java
+
+diff --git a/app/src/main/assets/pixel8a_quality_defaults.json b/app/src/main/assets/pixel8a_quality_defaults.json
+new file mode 100644
+index 0000000..ec5a74f
+--- /dev/null
++++ b/app/src/main/assets/pixel8a_quality_defaults.json
+@@ -0,0 +1,103 @@
++{
++  "main_preferences": {
++    "pref_save_heic_10bit_key": "0",
++    "pref_eis_photo_key": "1",
++    "pref_af_mode_key": "4",
++    "pref_always_show_zoom_bar_key": "0",
++    "pref_save_heic_key": "0",
++    "pref_noise_seekbar_key": "0.00",
++    "pref_shadows_seekbar_key": "0.10",
++    "pref_contrast_seekbar_key": "0.10",
++    "pref_expocompensation_seekbar_key": "0.00",
++    "pref_cfa_key": "-1",
++    "pref_show_roundedge_key": "1",
++    "pref_countdown_timer_key": "0",
++    "pref_compressor_seekbar_key": "0.00",
++    "pref_fps_preview_key": "0",
++    "pref_ae_mode_key": "1",
++    "pref_ae_metering_std_mode_key": "-1",
++    "pref_saturation_seekbar_key": "1.10",
++    "pref_theme_key": "-1",
++    "pref_chroma_nr_seekbar_key": "12",
++    "pref_save_burst_dngs_key": "off",
++    "pref_wide169_key": "0",
++    "pref_camera_sounds_key": "1",
++    "pref_auto_zoom_switch_key": "0",
++    "pref_display_p3_key": "1",
++    "pref_ultrahdr_key": "1",
++    "pref_bracketing_mode_key": "0",
++    "pref_horizon": "0",
++    "pref_show_watermark_key": "0",
++    "pref_hdrx_nr_key": "1",
++    "pref_show_grid_key": "1",
++    "pref_save_per_lens_settings": "0",
++    "pref_zoom_lock_key": "0",
++    "pref_binning_key": "0",
++    "pref_color_method_key": "1",
++    "pref_wysiwyg_preview_key": "1",
++    "pref_enable_system_nr_key": "0",
++    "pref_lens_bar_position_key": "right",
++    "pref_disable_aligning_key": "0",
++    "pref_frame_count_key": "24",
++    "pref_viewfinder_background_key": "blur",
++    "pref_hide_gallery_icon_key": "0",
++    "pref_enhanced_processing_key": "0",
++    "pref_sharpness_seekbar_key": "0.25",
++    "pref_save_raw_key": "0",
++    "pref_luma_nr_seekbar_key": "12",
++    "pref_show_afdata_key": "0",
++    "pref_preview_format_key": "0",
++    "pref_quad_bayer_key": "0",
++    "pref_energy_safe_key": "0",
++    "pref_theme_accent_key": "default",
++    "pref_hdrx_key": "1",
++    "pref_remosaic_key": "0",
++    "pref_haptics_key": "1",
++    "pref_peak_method_key": "2",
++    "pref_preserve_manual_wb_key": "0"
++  },
++  "tunable_settings": {
++    "Parameters.useDynamicBlackLevel": 1.0,
++    "CameraUIViewImpl.enableQuadRes": 1.0,
++    "ESD4D.mergeType": "phased",
++    "ESD4D.halideMergeSampling": "lanczos2",
++    "ESD4D.halideAccurateSubpixel": 1,
++    "ESD4D.halideInterpolateMotion": 0,
++    "ESD4D.halideCoarseGlobal": 0,
++    "ESD4D.refineNet": 0,
++    "ESD4D.mergeStrength": 0.0,
++    "ESD4D.cfaResidualFusion": 0.0,
++    "ESD4D.cfaResidualRobustness": 1,
++    "ESD4D.motionNoiseCleanup": 1,
++    "ESD4D.exportDenoiseSupport": 1,
++    "ESD4D.noiseMpy": 1.0,
++    "ESD4D.extendedPrecision": 0,
++    "ESD4D.enableAdaptiveNoise": 1,
++    "ESD4D.enableNoiseStore": 1,
++    "PostPipeline.demosaicingMethod": "tca4pyr",
++    "PostPipeline.denoiser": "tangent_detail",
++    "PostPipeline.tonePipeline": "curve",
++    "PostPipeline.sharpeningType": "deconvolution",
++    "PostPipeline.upscaleSharpenScale": 0.4,
++    "ESD3D2.enable": 1,
++    "ESD3D2.luma": 0.75,
++    "ESD3D2.useColorDenoising": 1,
++    "ESD3D2.toneAwareBoost": 1,
++    "ESD3D2.toneAwareStrength": 1.0,
++    "ESD3D2.moire": 1.5,
++    "ESD3D2.minSize": 7,
++    "ESD3D2.maxSize": 21,
++    "ESD3D2.noiseToKernelSize": 24.0,
++    "ESD3D2.noiseTarget": 0.00390625,
++    "LocalLaplacian2.enabled": 1,
++    "LocalLaplacian2.algorithm": "1",
++    "LocalLaplacian2.detail": 0.3,
++    "LocalLaplacian2.highlights": 0.0,
++    "LocalLaplacian2.shadows": 0.0,
++    "LocalLaplacian2.midtone": 0.5,
++    "LocalLaplacian2.exactRadiusFull": 2,
++    "LocalLaplacian2.exactRadiusLower": 4,
++    "LocalLaplacian2.chromaGainCap": 4.0,
++    "LocalLaplacian2.chromaFadeLuma": 0.02
++  }
++}
+diff --git a/app/src/main/cpp/android/postCapture.cpp b/app/src/main/cpp/android/postCapture.cpp
+index 53fad07..3204965 100644
+--- a/app/src/main/cpp/android/postCapture.cpp
++++ b/app/src/main/cpp/android/postCapture.cpp
+@@ -247,7 +247,21 @@ static void render(
+         p.timings = &wall;
+         p.gpuTimings = &gpu;
+         SdrImage gain{};
+-        auto readback = renderPostReadback(*ctx, size, input, bytes / 2, p, shot.flag("hdr") ? &gain : nullptr, gainScale);
++        SdrReadback readback{};
++        try {
++            readback = renderPostReadback(*ctx, size, input, bytes / 2, p, shot.flag("hdr") ? &gain : nullptr, gainScale);
++        } catch (const std::exception& error) {
++            if (!(p.graph.outputScale > 1.f)) throw;
++            // Prefer a native-sized photo to losing a shot because an
++            // experimental enlargement exceeded the GPU memory/size budget.
++            __android_log_print(ANDROID_LOG_WARN, "PostPipeline",
++                    "Output upscale %.2f failed (%s); retrying native size", p.graph.outputScale, error.what());
++            p.graph.outputScale = 1.f;
++            gain = {};
++            ctx.reset();
++            ctx = std::make_unique<ComputeContext>(cache, ComputeContext::QueuePriority::background);
++            readback = renderPostReadback(*ctx, size, input, bytes / 2, p, shot.flag("hdr") ? &gain : nullptr, gainScale);
++        }
+         env->SetLongField(self, shot.field("postProcessingNs", "J"), wall.total().count());
+         check(env);
+         auto saveTiming = [&](const char* field, const photon::CaptureTimings& timing) {
+diff --git a/app/src/main/cpp/postpipeline/PostPipeline.cpp b/app/src/main/cpp/postpipeline/PostPipeline.cpp
+index c586292..e13d3e7 100644
+--- a/app/src/main/cpp/postpipeline/PostPipeline.cpp
++++ b/app/src/main/cpp/postpipeline/PostPipeline.cpp
+@@ -53,6 +53,12 @@ struct PostPipeline {
+             "Capture deconvolution restores linear detail; Unsharp mask uses the two post-tone sharpening stages; Off skips sharpening")
+     SharpeningType sharpeningType = SharpeningType::deconvolution;
+ 
++    TUNABLE("Upscale", "Output resolution scale",
++            "Still-image output enlargement; 1.00 is unchanged. 2.00 means four times the pixels. "
++            "Experimental: native-size fallback if allocation fails.",
++            1.0f, 2.0f, 0.01f)
++    float outputScale = 1.f;
++
+     TUNABLE("Upscale", "Upscale sharpen scale",
+             "Scales sharpening strength for cropped captures",
+             0.0f, 1.0f, 0.05f)
+@@ -164,7 +170,7 @@ PostGraph buildDefaultPipeline(const LinearStages* linear, const CaptureStages*
+         if (p.graph.sharpeningType == Graph::SharpeningType::deconvolution && strength > 0 &&
+             p.sharpening.iterations > 0 && p.sharpening.contrastRatio < 1)
+             nodes.add(node::DeconvolutionSharpening, p.sharpening, strength);
+-        if (capture->hdrGainMap) nodes.add(node::CaptureSceneLuma, capture->work, p.display, p.tone);
++        if (capture->hdrGainMap) nodes.add(node::CaptureSceneLuma, capture->work, p.display, p.tone, p.graph.outputScale > 1.f);
+ 
+         if (p.graph.tonePipeline != Graph::TonePipeline::off) {
+             nodes.add(node::GatherHistogram, HistogramSource::rgb);
+diff --git a/app/src/main/cpp/postpipeline/PostRenderer.cpp b/app/src/main/cpp/postpipeline/PostRenderer.cpp
+index c30911d..e0bdac0 100644
+--- a/app/src/main/cpp/postpipeline/PostRenderer.cpp
++++ b/app/src/main/cpp/postpipeline/PostRenderer.cpp
+@@ -137,7 +137,16 @@ SdrReadback renderPostReadback(gpu::ComputeContext& context, Size image, const u
+     Size work = capture;
+     if (p.fullRawSize.x > 0 && p.fullRawSize.y > 0)
+         work = {std::max(4, p.fullRawSize.x & ~3), std::max(4, p.fullRawSize.y & ~3)};
+-    bool cropped = p.fullRawSize.x > 0 && p.fullRawSize.y > 0 && (work.x != image.x || work.y != image.y);
++    // Match the existing crop-resize path and preserve aspect ratio. Keep the
++    // default 1x path identical; dimensions must remain multiples of four.
++    const float scale = std::isfinite(p.graph.outputScale)
++            ? std::clamp(p.graph.outputScale, 1.f, 2.f) : 1.f;
++    if (scale > 1.f) {
++        work = {std::max(4, int(std::lround(work.x * scale / 4.f)) * 4),
++                std::max(4, int(std::lround(work.y * scale / 4.f)) * 4)};
++    }
++    bool cropped = (p.fullRawSize.x > 0 && p.fullRawSize.y > 0 && (work.x != image.x || work.y != image.y))
++            || scale > 1.f;
+     if (p.display.rotationDegrees < 0 || p.display.rotationDegrees > 270 || p.display.rotationDegrees % 90)
+         throw std::invalid_argument("Invalid post rotation");
+     Size oriented = work;
+diff --git a/app/src/main/cpp/postpipeline/nodes/CaptureSceneLuma.cpp b/app/src/main/cpp/postpipeline/nodes/CaptureSceneLuma.cpp
+index de94e71..20db6fb 100644
+--- a/app/src/main/cpp/postpipeline/nodes/CaptureSceneLuma.cpp
++++ b/app/src/main/cpp/postpipeline/nodes/CaptureSceneLuma.cpp
+@@ -14,20 +14,22 @@ using namespace shaders;
+ namespace {
+ class CaptureSceneLuma final : public PostNode {
+   public:
+-    CaptureSceneLuma(Size target, const DisplaySettings& display, const ToneSettings& tone)
+-        : target_(target), display_(display), tone_(tone) {}
++    CaptureSceneLuma(Size target, const DisplaySettings& display, const ToneSettings& tone, bool explicitScale)
++        : target_(target), display_(display), tone_(tone), explicitScale_(explicitScale) {}
+     void run(PostState&) override;
+ 
+   private:
+     Size target_;
+     const DisplaySettings& display_;
+     const ToneSettings& tone_;
++    bool explicitScale_;
+ };
+ } // namespace
+ 
+ void CaptureSceneLuma::run(PostState& s) {
+     auto input = s.rgb;
+-    if (target_.x != s.captureSize.x || target_.y != s.captureSize.y) {
++    const bool resized = target_.x != s.captureSize.x || target_.y != s.captureSize.y;
++    if (resized) {
+         auto expanded = s.rgba(target_);
+         auto program = s.passes.useProgram<bicubic>();
+         program.setVar(bicubic::size, target_);
+@@ -40,8 +42,8 @@ void CaptureSceneLuma::run(PostState& s) {
+     auto program = s.passes.useProgram<scene_luma>();
+     program.setVar(scene_luma::rotate, (4 - display_.rotationDegrees / 90) % 4);
+     program.setVar(scene_luma::mirror, int(display_.mirror));
+-    program.setVar(scene_luma::rawSize, s.image);
+-    program.setVar(scene_luma::cropSize, s.captureSize);
++    program.setVar(scene_luma::rawSize, explicitScale_ && resized ? input.size : s.image);
++    program.setVar(scene_luma::cropSize, explicitScale_ && resized ? input.size : s.captureSize);
+     program.setVar(scene_luma::uLinFullSize, oriented);
+     program.setVar(scene_luma::uLinGridSize, oriented);
+     program.setVar(scene_luma::uInFull, input.size);
+@@ -54,5 +56,5 @@ void CaptureSceneLuma::run(PostState& s) {
+     program.bindInputs(scene_luma::InputBuffer(input), scene_luma::GainMap(s.gainMap)).writeTo(s.sceneLuma);
+ }
+ 
+-PHOTON_NODE(CaptureSceneLuma, (Size, const DisplaySettings&, const ToneSettings&));
++PHOTON_NODE(CaptureSceneLuma, (Size, const DisplaySettings&, const ToneSettings&, bool));
+ } // namespace photon::post
+diff --git a/app/src/main/java/com/particlesdevs/photoncamera/app/PhotonCamera.java b/app/src/main/java/com/particlesdevs/photoncamera/app/PhotonCamera.java
+index dacfbc1..acb24fd 100644
+--- a/app/src/main/java/com/particlesdevs/photoncamera/app/PhotonCamera.java
++++ b/app/src/main/java/com/particlesdevs/photoncamera/app/PhotonCamera.java
+@@ -236,6 +236,7 @@ public class PhotonCamera extends Application {
+         androidx.fragment.app.FragmentManager.enablePredictiveBack(true);
+         sPhotonCamera = this;
+         Log.d("PhotonCamera", "Initializing PhotonCamera Modules");
++        com.particlesdevs.photoncamera.settings.Pixel8aPreset.applyOnce(this);
+         TunableSettingsManager.migrateTunables(this);
+         initModules();
+     }
+diff --git a/app/src/main/java/com/particlesdevs/photoncamera/settings/Pixel8aPreset.java b/app/src/main/java/com/particlesdevs/photoncamera/settings/Pixel8aPreset.java
+new file mode 100644
+index 0000000..70da489
+--- /dev/null
++++ b/app/src/main/java/com/particlesdevs/photoncamera/settings/Pixel8aPreset.java
+@@ -0,0 +1,39 @@
++package com.particlesdevs.photoncamera.settings;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++import androidx.preference.PreferenceManager;
++import com.google.gson.Gson;
++import com.google.gson.JsonObject;
++import com.google.gson.JsonParser;
++import com.google.gson.reflect.TypeToken;
++import java.io.InputStreamReader;
++import java.nio.charset.StandardCharsets;
++import java.util.Map;
++
++/** Seed the supplied photography profile once; never overwrite later adjustments. */
++public final class Pixel8aPreset {
++    private static final String APPLIED = "pixel8a_quality_v1_applied";
++    private Pixel8aPreset() {}
++
++    public static void applyOnce(Context context) {
++        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
++        if (prefs.getBoolean(APPLIED, false)) return;
++        try (InputStreamReader reader = new InputStreamReader(
++                context.getAssets().open("pixel8a_quality_defaults.json"), StandardCharsets.UTF_8)) {
++            JsonObject profile = JsonParser.parseReader(reader).getAsJsonObject();
++            Map<String, Object> tunables = new Gson().fromJson(profile.getAsJsonObject("tunable_settings"),
++                    new TypeToken<Map<String, Object>>() {}.getType());
++            TunableSettingsManager.ensureTunableClassesRegistered();
++            TunableSettingsManager.importTunableSettings(context, tunables);
++            SharedPreferences.Editor editor = prefs.edit();
++            for (Map.Entry<String, com.google.gson.JsonElement> entry
++                    : profile.getAsJsonObject("main_preferences").entrySet()) {
++                editor.putString(entry.getKey(), entry.getValue().getAsString());
++            }
++            editor.putBoolean(APPLIED, true).apply();
++        } catch (Exception | LinkageError e) {
++            android.util.Log.e("Pixel8aPreset", "Photography preset not applied", e);
++        }
++    }
++}
+diff --git a/app/src/main/java/com/particlesdevs/photoncamera/ui/settings/SettingsActivity.java b/app/src/main/java/com/particlesdevs/photoncamera/ui/settings/SettingsActivity.java
+index f88963c..56efcb8 100644
+--- a/app/src/main/java/com/particlesdevs/photoncamera/ui/settings/SettingsActivity.java
++++ b/app/src/main/java/com/particlesdevs/photoncamera/ui/settings/SettingsActivity.java
+@@ -307,6 +307,7 @@ public class SettingsActivity extends BaseActivity implements PreferenceFragment
+                         com.particlesdevs.photoncamera.settings.VideoTunablePreferenceGenerator.HDR);
+             }
+             
++            addOutputScalePreference();
+             filterPreferencesByMode();
+             applySaveHeicUi();
+             // Capture the session-type entries before re-keying them to the
+@@ -334,6 +335,34 @@ public class SettingsActivity extends BaseActivity implements PreferenceFragment
+             setFetchConfigurationsPref();
+         }
+         
++        private void addOutputScalePreference() {
++            androidx.preference.PreferenceGroup photo = findPreference(
++                    getString(R.string.pref_category_photo_key));
++            if (photo == null || photo.findPreference("pref_tunable_postpipeline_outputscale") != null) return;
++            com.particlesdevs.photoncamera.ui.settings.custompreferences.TunableSeekBarPreference scale =
++                    new com.particlesdevs.photoncamera.ui.settings.custompreferences.TunableSeekBarPreference(mContext);
++            scale.setKey("pref_tunable_postpipeline_outputscale");
++            scale.setTitle("Photo output scale");
++            scale.setSummary("Still photos only. Estimated resolution; native fallback if needed.");
++            scale.setMinValue(1f);
++            scale.setMaxValue(2f);
++            scale.setIsFloat(true);
++            scale.setStepPerUnit(100f);
++            scale.setDefaultValue(1f);
++            double baseMP = 16.0;
++            try {
++                android.hardware.camera2.CameraCharacteristics chars =
++                        com.particlesdevs.photoncamera.capture.CaptureController.mCameraCharacteristics;
++                if (chars != null) {
++                    android.graphics.Rect active = chars.get(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
++                    if (active != null && active.width() > 0 && active.height() > 0)
++                        baseMP = (double) active.width() * active.height() / 1_000_000.0;
++                }
++            } catch (RuntimeException ignored) { }
++            scale.setOutputScaleBaseMp(baseMP);
++            photo.addPreference(scale);
++        }
++
+         private void generateTunablePreferences() {
+             // Only generate once per fragment instance
+             if (tunablePreferencesGenerated) {
+diff --git a/app/src/main/java/com/particlesdevs/photoncamera/ui/settings/custompreferences/TunableSeekBarPreference.java b/app/src/main/java/com/particlesdevs/photoncamera/ui/settings/custompreferences/TunableSeekBarPreference.java
+index 33f9a66..950f430 100644
+--- a/app/src/main/java/com/particlesdevs/photoncamera/ui/settings/custompreferences/TunableSeekBarPreference.java
++++ b/app/src/main/java/com/particlesdevs/photoncamera/ui/settings/custompreferences/TunableSeekBarPreference.java
+@@ -40,6 +40,20 @@ public class TunableSeekBarPreference extends Preference {
+     private float mDefaultValue = 0.0f;
+     private int seekBarProgress;
+     private TextView seekBarValue;
++    private TextView outputScaleSummary;
++    private double outputScaleBaseMp = 0;
++
++    public void setOutputScaleBaseMp(double baseMp) {
++        outputScaleBaseMp = Math.max(0, baseMp);
++    }
++
++    private void updateOutputScaleSummary(float scale) {
++        if (outputScaleSummary != null && outputScaleBaseMp > 0) {
++            outputScaleSummary.setText(String.format(Locale.ROOT,
++                    "Est. %.1f MP · still photos only", outputScaleBaseMp * scale * scale));
++        }
++    }
++
+     private Slider seekBar;
+     private View seekBarReset;
+     private boolean isUserInteraction = false;
+@@ -80,6 +94,7 @@ public class TunableSeekBarPreference extends Preference {
+         holder.setDividerAllowedAbove(false);
+         seekBar = (Slider) holder.findViewById(R.id.seekbar);
+         seekBarValue = (TextView) holder.findViewById(R.id.seekbar_value);
++        outputScaleSummary = outputScaleBaseMp > 0 ? holder.findViewById(android.R.id.summary) : null;
+         seekBarReset = holder.findViewById(R.id.seekbar_reset);
+ 
+         if (seekBar != null) {
+@@ -97,6 +112,7 @@ public class TunableSeekBarPreference extends Preference {
+ 
+             // Get persisted value as appropriate type with auto-healing
+             float currentValue = getSafePersistedValue();
++            updateOutputScaleSummary(currentValue);
+ 
+             // Update UI only - don't persist again!
+             seekBarProgress = valueToProgress(currentValue);
+@@ -201,6 +217,7 @@ public class TunableSeekBarPreference extends Preference {
+                     if (seekBar != null) {
+                         updateSeekbar(seekBarProgress);
+                     }
++                    updateOutputScaleSummary(mDefaultValue);
+                     updateValueColor(mDefaultValue);
+                     updateResetVisibility();
+ 
+@@ -253,6 +270,7 @@ public class TunableSeekBarPreference extends Preference {
+         seekBarProgress = progress;
+         float value = progressToValue(progress);
+         String displayValue = formatValue(value);
++        updateOutputScaleSummary(value);
+         
+         updateLabel(displayValue);
+         updateSeekbar(progress);
+@@ -335,6 +353,7 @@ public class TunableSeekBarPreference extends Preference {
+             seekBarProgress = valueToProgress(mDefaultValue);
+             String displayValue = formatValue(mDefaultValue);
+             updateLabel(displayValue);
++            updateOutputScaleSummary(mDefaultValue);
+             updateSeekbar(seekBarProgress);
+             updateValueColor(mDefaultValue);
+             updateResetVisibility();
+@@ -374,6 +393,7 @@ public class TunableSeekBarPreference extends Preference {
+     }
+ 
+     private String formatValue(float value) {
++        if (outputScaleBaseMp > 0) return String.format(Locale.ROOT, "%.2f×", value);
+         if (isFloat) {
+             // For very small values < 0.01, use ellipsis format for display
+             if (Math.abs(value) < 0.01f && Math.abs(value) > 0.0f) {
+-- 
+2.56.1
+
