@@ -1,4 +1,4 @@
-name: Pixel 8a clean base V2 APK
+name: Pixel 8a clean base V2 APK (final patch)
 on:
   push:
     branches: [pixel8a-eszdman-0.9827815]
