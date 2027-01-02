@@ -1,0 +1,52 @@
+name: Pixel 8a resurrected test APK
+on:
+  push:
+    branches: [pixel8a-eszdman-0.9827815]
+    paths: ['.github/workflows/build-resurrected-pixel8a.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare pinned source and apply optimization patch
+        shell: bash
+        run: |
+          cp migration/eszdman-pixel8a-v1.patch "$RUNNER_TEMP/quality.patch"
+          git fetch --depth=1 https://github.com/eszdman/PhotonCamera.git refs/tags/v0.9827815
+          test "$(git rev-parse FETCH_HEAD^{commit})" = "22a111684e0ca3e5fcfbbe10a33475acfa8b4e6d"
+          git checkout --detach FETCH_HEAD
+          git apply --check "$RUNNER_TEMP/quality.patch"
+          git apply "$RUNNER_TEMP/quality.patch"
+          # Install the test app alongside the upstream camera, without overwriting it.
+          sed -i "s/applicationId 'com.particlesdevs.photoncamera.app'/applicationId 'com.particlesdevs.photoncamera.app.pixel8a'/;s/abiFilters \"arm64-v8a\", \"armeabi-v7a\"/abiFilters \"arm64-v8a\"/;s/signingConfig signingConfigs.findByName('localRelease')/signingConfig signingConfigs.debug/" app/build.gradle
+          sed -i 's/>PhotonCamera<\//>Photon Pixel 8a<\//' app/src/main/res/values/strings.xml
+          git diff --check
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build optimized release APK
+        run: |
+          bash ./gradlew :app:assembleRelease --stacktrace
+      - name: Verify signature and package
+        shell: bash
+        run: |
+          apk=$(find app/build/outputs/apk/release -name '*.apk' -print -quit)
+          tools=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/aapt" dump badging "$apk" | head -n 8
+          mkdir -p "$RUNNER_TEMP/delivery"
+          cp "$apk" "$RUNNER_TEMP/delivery/PhotonCamera-Pixel8a-Resurrected-V1.apk"
+          sha256sum "$RUNNER_TEMP/delivery/"*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhotonCamera-Pixel8a-Resurrected-V1
+          path: ${{ runner.temp }}/delivery/*.apk
+          if-no-files-found: error
+      - name: JPEG metadata regression test
+        run: bash ./gradlew :app:testReleaseUnitTest --tests '*JpegColorProfileTest' --stacktrace
