@@ -1,0 +1,426 @@
+From f557a485aaae6417e1db9e96f13062f5342f9745 Mon Sep 17 00:00:00 2001
+From: PhotonCamera Pixel 8a development <spspuneet@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 10:07:26 +0530
+Subject: [PATCH] Optimize resurrected PhotonCamera for Pixel 8a: HDR integrity
+ and output scale
+
+---
+ app/src/main/cpp/android/postCapture.cpp      | 16 +++-
+ .../main/cpp/postpipeline/PostPipeline.cpp    | 14 +++-
+ .../main/cpp/postpipeline/PostRenderer.cpp    | 11 ++-
+ .../postpipeline/nodes/CaptureSceneLuma.cpp   |  7 +-
+ .../cpp/postpipeline/nodes/RenderGainMap.cpp  |  8 +-
+ .../cpp/shaders/post/ultrahdr/gainmap.glsl    |  4 +
+ .../cpp/shaders/post/ultrahdr/sceneluma.glsl  |  4 +-
+ .../processing/encoder/JpegColorProfile.java  |  2 +-
+ .../processing/encoder/MpfHeaderRepair.java   | 76 +++++++++++++++++++
+ app/src/main/res/values/default_prefs.xml     | 16 ++--
+ .../encoder/JpegColorProfileTest.java         | 20 +++++
+ docs/pixel8a-migration.md                     | 38 ++++++++++
+ 12 files changed, 197 insertions(+), 19 deletions(-)
+ create mode 100644 app/src/main/java/com/particlesdevs/photoncamera/processing/encoder/MpfHeaderRepair.java
+ create mode 100644 docs/pixel8a-migration.md
+
+diff --git a/app/src/main/cpp/android/postCapture.cpp b/app/src/main/cpp/android/postCapture.cpp
+index 53fad07..3204965 100644
+--- a/app/src/main/cpp/android/postCapture.cpp
++++ b/app/src/main/cpp/android/postCapture.cpp
+@@ -247,7 +247,21 @@ static void render(
+         p.timings = &wall;
+         p.gpuTimings = &gpu;
+         SdrImage gain{};
+-        auto readback = renderPostReadback(*ctx, size, input, bytes / 2, p, shot.flag("hdr") ? &gain : nullptr, gainScale);
++        SdrReadback readback{};
++        try {
++            readback = renderPostReadback(*ctx, size, input, bytes / 2, p, shot.flag("hdr") ? &gain : nullptr, gainScale);
++        } catch (const std::exception& error) {
++            if (!(p.graph.outputScale > 1.f)) throw;
++            // Prefer a native-sized photo to losing a shot because an
++            // experimental enlargement exceeded the GPU memory/size budget.
++            __android_log_print(ANDROID_LOG_WARN, "PostPipeline",
++                    "Output upscale %.2f failed (%s); retrying native size", p.graph.outputScale, error.what());
++            p.graph.outputScale = 1.f;
++            gain = {};
++            ctx.reset();
++            ctx = std::make_unique<ComputeContext>(cache, ComputeContext::QueuePriority::background);
++            readback = renderPostReadback(*ctx, size, input, bytes / 2, p, shot.flag("hdr") ? &gain : nullptr, gainScale);
++        }
+         env->SetLongField(self, shot.field("postProcessingNs", "J"), wall.total().count());
+         check(env);
+         auto saveTiming = [&](const char* field, const photon::CaptureTimings& timing) {
+diff --git a/app/src/main/cpp/postpipeline/PostPipeline.cpp b/app/src/main/cpp/postpipeline/PostPipeline.cpp
+index c586292..29987ca 100644
+--- a/app/src/main/cpp/postpipeline/PostPipeline.cpp
++++ b/app/src/main/cpp/postpipeline/PostPipeline.cpp
+@@ -53,10 +53,22 @@ struct PostPipeline {
+             "Capture deconvolution restores linear detail; Unsharp mask uses the two post-tone sharpening stages; Off skips sharpening")
+     SharpeningType sharpeningType = SharpeningType::deconvolution;
+ 
++    TUNABLE("Upscale", "Output resolution scale",
++            "Still-image enlargement after RAW fusion. 1.00 is native; 2.00 is four times the pixel count. "
++            "Experimental: high values need considerably more GPU memory. Not a sensor remosaic.",
++            1.0f, 2.0f, 0.01f)
++    float outputScale = 1.f;
++
+     TUNABLE("Upscale", "Upscale sharpen scale",
+             "Scales sharpening strength for cropped captures",
+             0.0f, 1.0f, 0.05f)
+     float upscaleSharpenScale = 0.4f;
++
++    TUNABLE("Color & Tone", "HDR highlight gain strength",
++            "Multiplier for positive scene-derived gain in bright areas. 1.00 is reference; "
++            "does not create gain when the underlying scene has no highlight headroom.",
++            1.0f, 2.0f, 0.05f)
++    float hdrHighlightStrength = 1.f;
+ };
+ } // namespace photon::post::settings
+ #endif
+@@ -195,7 +207,7 @@ PostGraph buildDefaultPipeline(const LinearStages* linear, const CaptureStages*
+             nodes.add(node::Quantize10);
+         if (capture && capture->hdrGainMap) {
+             nodes.add(node::GatherHistogram, HistogramSource::gainMap);
+-            nodes.add(node::RenderGainMap, capture->gainMapScale, *capture->hdrGainMap, capture->settings.tone.displayP3, display->tenBit);
++            nodes.add(node::RenderGainMap, capture->gainMapScale, *capture->hdrGainMap, capture->settings.tone.displayP3, display->tenBit, capture->settings.graph.hdrHighlightStrength);
+         }
+     }
+     return nodes;
+diff --git a/app/src/main/cpp/postpipeline/PostRenderer.cpp b/app/src/main/cpp/postpipeline/PostRenderer.cpp
+index c30911d..e0bdac0 100644
+--- a/app/src/main/cpp/postpipeline/PostRenderer.cpp
++++ b/app/src/main/cpp/postpipeline/PostRenderer.cpp
+@@ -137,7 +137,16 @@ SdrReadback renderPostReadback(gpu::ComputeContext& context, Size image, const u
+     Size work = capture;
+     if (p.fullRawSize.x > 0 && p.fullRawSize.y > 0)
+         work = {std::max(4, p.fullRawSize.x & ~3), std::max(4, p.fullRawSize.y & ~3)};
+-    bool cropped = p.fullRawSize.x > 0 && p.fullRawSize.y > 0 && (work.x != image.x || work.y != image.y);
++    // Match the existing crop-resize path and preserve aspect ratio. Keep the
++    // default 1x path identical; dimensions must remain multiples of four.
++    const float scale = std::isfinite(p.graph.outputScale)
++            ? std::clamp(p.graph.outputScale, 1.f, 2.f) : 1.f;
++    if (scale > 1.f) {
++        work = {std::max(4, int(std::lround(work.x * scale / 4.f)) * 4),
++                std::max(4, int(std::lround(work.y * scale / 4.f)) * 4)};
++    }
++    bool cropped = (p.fullRawSize.x > 0 && p.fullRawSize.y > 0 && (work.x != image.x || work.y != image.y))
++            || scale > 1.f;
+     if (p.display.rotationDegrees < 0 || p.display.rotationDegrees > 270 || p.display.rotationDegrees % 90)
+         throw std::invalid_argument("Invalid post rotation");
+     Size oriented = work;
+diff --git a/app/src/main/cpp/postpipeline/nodes/CaptureSceneLuma.cpp b/app/src/main/cpp/postpipeline/nodes/CaptureSceneLuma.cpp
+index de94e71..9c38f94 100644
+--- a/app/src/main/cpp/postpipeline/nodes/CaptureSceneLuma.cpp
++++ b/app/src/main/cpp/postpipeline/nodes/CaptureSceneLuma.cpp
+@@ -27,7 +27,8 @@ class CaptureSceneLuma final : public PostNode {
+ 
+ void CaptureSceneLuma::run(PostState& s) {
+     auto input = s.rgb;
+-    if (target_.x != s.captureSize.x || target_.y != s.captureSize.y) {
++    const bool resized = target_.x != s.captureSize.x || target_.y != s.captureSize.y;
++    if (resized) {
+         auto expanded = s.rgba(target_);
+         auto program = s.passes.useProgram<bicubic>();
+         program.setVar(bicubic::size, target_);
+@@ -40,8 +41,8 @@ void CaptureSceneLuma::run(PostState& s) {
+     auto program = s.passes.useProgram<scene_luma>();
+     program.setVar(scene_luma::rotate, (4 - display_.rotationDegrees / 90) % 4);
+     program.setVar(scene_luma::mirror, int(display_.mirror));
+-    program.setVar(scene_luma::rawSize, s.image);
+-    program.setVar(scene_luma::cropSize, s.captureSize);
++    program.setVar(scene_luma::rawSize, resized ? input.size : s.image);
++    program.setVar(scene_luma::cropSize, resized ? input.size : s.captureSize);
+     program.setVar(scene_luma::uLinFullSize, oriented);
+     program.setVar(scene_luma::uLinGridSize, oriented);
+     program.setVar(scene_luma::uInFull, input.size);
+diff --git a/app/src/main/cpp/postpipeline/nodes/RenderGainMap.cpp b/app/src/main/cpp/postpipeline/nodes/RenderGainMap.cpp
+index 0579eef..768ba9f 100644
+--- a/app/src/main/cpp/postpipeline/nodes/RenderGainMap.cpp
++++ b/app/src/main/cpp/postpipeline/nodes/RenderGainMap.cpp
+@@ -15,14 +15,15 @@ using namespace shaders;
+ namespace {
+ class RenderGainMap final : public PostNode {
+   public:
+-    RenderGainMap(float scale, SdrImage& output, bool displayP3, bool tenBit)
+-        : scale_(scale), output_(output), displayP3_(displayP3), tenBit_(tenBit) {}
++    RenderGainMap(float scale, SdrImage& output, bool displayP3, bool tenBit, float strength)
++        : scale_(scale), output_(output), displayP3_(displayP3), tenBit_(tenBit), strength_(strength) {}
+ 
+   private:
+     float scale_;
+     SdrImage& output_;
+     bool displayP3_;
+     bool tenBit_;
++    float strength_;
+     void run(PostState&) override;
+ };
+ 
+@@ -52,6 +53,7 @@ void RenderGainMap::run(PostState& s) {
+     auto program = s.passes.useProgram<hdr_gainmap>();
+     program.setVar(hdr_gainmap::uAnchor, linear / std::max(.0001f, median(counts.data() + 256)));
+     program.setVar(hdr_gainmap::uScale, scale_);
++    program.setVar(hdr_gainmap::uHighlightStrength, std::isfinite(strength_) ? std::clamp(strength_, 1.f, 2.f) : 1.f);
+     program.setVar(hdr_gainmap::uDown, 1);
+     program.setVar(hdr_gainmap::uEps, 1.f / 64);
+     // ISO 21496-1 measures Ysdr/Yhdr in the base image's primaries.
+@@ -63,5 +65,5 @@ void RenderGainMap::run(PostState& s) {
+     output_ = {base.size, s.readbackSdr(output, false)->vector()};
+ }
+ 
+-PHOTON_NODE(RenderGainMap, (float, SdrImage&, bool, bool));
++PHOTON_NODE(RenderGainMap, (float, SdrImage&, bool, bool, float));
+ } // namespace photon::post
+diff --git a/app/src/main/cpp/shaders/post/ultrahdr/gainmap.glsl b/app/src/main/cpp/shaders/post/ultrahdr/gainmap.glsl
+index fb65602..deb446f 100644
+--- a/app/src/main/cpp/shaders/post/ultrahdr/gainmap.glsl
++++ b/app/src/main/cpp/shaders/post/ultrahdr/gainmap.glsl
+@@ -24,6 +24,7 @@ uniform float uAnchor;
+ uniform int uDown;
+ // Total log2 range the gain map covers: logBoost in [0, uScale]
+ uniform float uScale;
++uniform float uHighlightStrength;
+ // OffsetSDR/OffsetHDR from the hdrgm XMP metadata (1/64)
+ uniform float uEps;
+ // Only the SDR input fetch is relative to the input window's origin.
+@@ -87,6 +88,9 @@ void main() {
+     // not real headroom), midtones keep partial gain, highlights get full
+     // gain. Sole tuning constants in this pass.
+     logBoost *= smoothstep(GAINSHADOWFLOOR_LO, GAINSHADOWFLOOR_HI, sdrL - uEps);
++    // Do not turn a neutral map into a fabricated HDR image. The user control
++    // scales only positive, scene-derived gain and fades in over highlights.
++    logBoost *= mix(1.0, uHighlightStrength, smoothstep(0.25, 0.75, sdrL - uEps));
+ 
+     // Map into [0,1] across the fixed log2 range [0, uScale], then store as 8-bit.
+     float v = clamp(logBoost / uScale, 0.0, 1.0);
+diff --git a/app/src/main/cpp/shaders/post/ultrahdr/sceneluma.glsl b/app/src/main/cpp/shaders/post/ultrahdr/sceneluma.glsl
+index 88f11c9..0d3669f 100644
+--- a/app/src/main/cpp/shaders/post/ultrahdr/sceneluma.glsl
++++ b/app/src/main/cpp/shaders/post/ultrahdr/sceneluma.glsl
+@@ -83,7 +83,9 @@ float sceneLumaAt(ivec2 xy, ivec2 texSize) {
+     vec4 gains = textureBicubicHardware(GainMap, vec2(srcCoord) / vec2(rawSize));
+     gains.rgb = vec3(gains.r, (gains.g + gains.b) / 2.0, gains.a);
+     float gainsVal = dot(gains.rgb, vec3(1.0 / 3.0));
+-    return (OUTPUT_P3 == 1 ? lumP3(displayLinear(c)) : lum709(max(c, vec3(0.0)))) * gainsVal;
++    // Both primaries must measure the same display-linear colour transform.
++    vec3 display = displayLinear(c);
++    return max(0.0, OUTPUT_P3 == 1 ? lumP3(display) : lum709(display)) * gainsVal;
+ }
+ 
+ float gridLuma(ivec2 outXY) {
+diff --git a/app/src/main/java/com/particlesdevs/photoncamera/processing/encoder/JpegColorProfile.java b/app/src/main/java/com/particlesdevs/photoncamera/processing/encoder/JpegColorProfile.java
+index b3bf7ee..45dc28a 100644
+--- a/app/src/main/java/com/particlesdevs/photoncamera/processing/encoder/JpegColorProfile.java
++++ b/app/src/main/java/com/particlesdevs/photoncamera/processing/encoder/JpegColorProfile.java
+@@ -131,7 +131,7 @@ public final class JpegColorProfile {
+         if (pos < jpeg.length) {
+             out.write(jpeg, pos, jpeg.length - pos);
+         }
+-        return out.toByteArray();
++        return MpfHeaderRepair.afterRewrite(jpeg, out.toByteArray());
+     }
+ 
+     private static boolean hasIccSignature(byte[] data, int start, int end) {
+diff --git a/app/src/main/java/com/particlesdevs/photoncamera/processing/encoder/MpfHeaderRepair.java b/app/src/main/java/com/particlesdevs/photoncamera/processing/encoder/MpfHeaderRepair.java
+new file mode 100644
+index 0000000..d919479
+--- /dev/null
++++ b/app/src/main/java/com/particlesdevs/photoncamera/processing/encoder/MpfHeaderRepair.java
+@@ -0,0 +1,76 @@
++package com.particlesdevs.photoncamera.processing.encoder;
++
++import java.nio.ByteBuffer;
++import java.nio.ByteOrder;
++
++/** Rebase PhotonCamera's two-image MPF after a primary JPEG header rewrite. */
++final class MpfHeaderRepair {
++    private MpfHeaderRepair() {}
++
++    // Only parse JPEG application markers ahead of SOS, not entropy-coded bytes.
++    private static int findBase(byte[] jpeg) {
++        int pos = 2;
++        while (pos + 8 <= jpeg.length && (jpeg[pos] & 255) == 255) {
++            int marker = jpeg[pos + 1] & 255;
++            if (marker == 0xda || marker == 0xd9) break;
++            int length = ((jpeg[pos + 2] & 255) << 8) | (jpeg[pos + 3] & 255);
++            if (length < 2 || pos + 2L + length > jpeg.length) break;
++            if (marker == 0xe2 && length >= 10 && jpeg[pos + 4] == 'M' &&
++                    jpeg[pos + 5] == 'P' && jpeg[pos + 6] == 'F' && jpeg[pos + 7] == 0)
++                return pos + 8;
++            pos += 2 + length;
++        }
++        return -1;
++    }
++
++    private static ByteBuffer tiff(byte[] jpeg, int base) {
++        int end = base - 6 + (((jpeg[base - 6] & 255) << 8) | (jpeg[base - 5] & 255));
++        if (end < base + 8 || end > jpeg.length)
++            throw new IllegalArgumentException("Invalid MPF length");
++        ByteBuffer b = ByteBuffer.wrap(jpeg, base, end - base).slice();
++        if (b.get(0) == 'I' && b.get(1) == 'I') b.order(ByteOrder.LITTLE_ENDIAN);
++        else if (b.get(0) == 'M' && b.get(1) == 'M') b.order(ByteOrder.BIG_ENDIAN);
++        else throw new IllegalArgumentException("Invalid MPF TIFF byte order");
++        if ((b.getShort(2) & 65535) != 42) throw new IllegalArgumentException("Invalid MPF TIFF");
++        return b;
++    }
++
++    private static int entries(ByteBuffer b) {
++        int ifd = b.getInt(4);
++        if (ifd < 8 || ifd > b.limit() - 2) throw new IllegalArgumentException("Invalid MPF IFD");
++        int n = b.getShort(ifd) & 65535;
++        if (ifd + 2L + 12L * n > b.limit()) throw new IllegalArgumentException("Invalid MPF entries");
++        for (int i = 0; i < n; i++) {
++            int pos = ifd + 2 + 12 * i;
++            if ((b.getShort(pos) & 65535) != 0xb002) continue;
++            if (b.getInt(pos + 4) != 32) throw new IllegalArgumentException("Expected two MPF images");
++            int e = b.getInt(pos + 8);
++            if (e < 8 || e > b.limit() - 32) throw new IllegalArgumentException("Invalid MPF image entries");
++            return e;
++        }
++        throw new IllegalArgumentException("Missing MPF image entries");
++    }
++
++    /** ICC insertion moves the primary's end and may move the MPF TIFF base. */
++    static byte[] afterRewrite(byte[] before, byte[] after) {
++        int ob = findBase(before);
++        if (ob < 0) return after; // ordinary JPEG
++        int nb = findBase(after);
++        if (nb < 0) throw new IllegalArgumentException("Lost MPF during ICC rewrite");
++        ByteBuffer old = tiff(before, ob), updated = tiff(after, nb);
++        int oe = entries(old), ne = entries(updated);
++        long originalSecondary = ob + Integer.toUnsignedLong(old.getInt(oe + 24));
++        long secondary = originalSecondary + (long) after.length - before.length;
++        long gainBytes = Integer.toUnsignedLong(old.getInt(oe + 20));
++        if (gainBytes < 2 || originalSecondary < 2 || originalSecondary + gainBytes != before.length ||
++                secondary < 2 || secondary + gainBytes != after.length ||
++                secondary - nb < 0 || secondary - nb > Integer.MAX_VALUE ||
++                (after[(int) secondary] & 255) != 255 || (after[(int) secondary + 1] & 255) != 216 ||
++                (after[(int) secondary - 2] & 255) != 255 || (after[(int) secondary - 1] & 255) != 217)
++            throw new IllegalArgumentException("Invalid Ultra HDR gain map offset");
++        // The generated container has no padding between its two JPEGs.
++        updated.putInt(ne + 4, (int) secondary);
++        updated.putInt(ne + 24, (int) (secondary - nb));
++        return after;
++    }
++}
+diff --git a/app/src/main/res/values/default_prefs.xml b/app/src/main/res/values/default_prefs.xml
+index 2a7e119..22721f6 100644
+--- a/app/src/main/res/values/default_prefs.xml
++++ b/app/src/main/res/values/default_prefs.xml
+@@ -10,7 +10,7 @@
+     <bool name="pref_always_show_zoom_bar_default">false</bool>
+     <bool name="pref_wide169_default">false</bool>
+     <bool name="pref_binning_default">false</bool>
+-    <bool name="pref_show_watermark_default">true</bool>
++    <bool name="pref_show_watermark_default">false</bool>
+     <bool name="pref_show_afdata_default">false</bool>
+     <bool name="pref_show_roundedge_default">true</bool>
+     <bool name="pref_system_nr_default">false</bool>
+@@ -19,10 +19,10 @@
+     <bool name="pref_save_raw_default">false</bool>
+     <bool name="pref_save_heic_default">false</bool>
+     <bool name="pref_save_heic_10bit_default">false</bool>
+-    <bool name="pref_display_p3_default">false</bool>
++    <bool name="pref_display_p3_default">true</bool>
+ 
+     <bool name="pref_quad_bayer_default">false</bool>
+-    <bool name="pref_ultrahdr_default">false</bool>
++    <bool name="pref_ultrahdr_default">true</bool>
+     <bool name="pref_remosaic_default">false</bool>
+     <bool name="pref_eis_photo_default">true</bool>
+     <bool name="pref_zoom_lock_default">false</bool>
+@@ -65,14 +65,14 @@
+     </string>
+     <string name="gamma_default" translatable="false">[0f, 0.99981f]
+     </string>
+-    <string name="pref_framecount_default" translatable="false">15</string>
++    <string name="pref_framecount_default" translatable="false">24</string>
+     <string name="pref_chroma_seekbar_default" translatable="false">12</string>
+     <string name="pref_luma_seekbar_default" translatable="false">12</string>
+-    <string name="pref_sharpness_seekbar_default" translatable="false">0.20</string>
+-    <string name="pref_saturation_seekbar_default" translatable="false">1.0</string>
+-    <string name="pref_contrast_seekbar_default" translatable="false">0.0</string>
++    <string name="pref_sharpness_seekbar_default" translatable="false">0.25</string>
++    <string name="pref_saturation_seekbar_default" translatable="false">1.1</string>
++    <string name="pref_contrast_seekbar_default" translatable="false">0.1</string>
+     <string name="pref_expocompensation_seekbar_default" translatable="false">0.0</string>
+-    <string name="pref_gain_seekbar_default" translatable="false">0.0</string>
++    <string name="pref_gain_seekbar_default" translatable="false">0.1</string>
+     <string name="pref_noise_seekbar_default" translatable="false">0.0</string>
+     <string name="pref_compressor_seekbar_default" translatable="false">0.0</string>
+     <string name="pref_focus_peak_default" translatable="false">2</string>
+diff --git a/app/src/test/java/com/particlesdevs/photoncamera/processing/encoder/JpegColorProfileTest.java b/app/src/test/java/com/particlesdevs/photoncamera/processing/encoder/JpegColorProfileTest.java
+index fb74db6..256d013 100644
+--- a/app/src/test/java/com/particlesdevs/photoncamera/processing/encoder/JpegColorProfileTest.java
++++ b/app/src/test/java/com/particlesdevs/photoncamera/processing/encoder/JpegColorProfileTest.java
+@@ -151,6 +151,26 @@ public class JpegColorProfileTest {
+         assertArrayEquals(data, JpegColorProfile.ensureIcc(data, new byte[8]));
+     }
+ 
++    @Test
++    public void keepsUltraHdrMpfValidAfterIccReplacement() {
++        byte[] base = jpeg(true, iccSegment(new byte[32], 1, 1));
++        byte[] gain = jpeg(true);
++        byte[] hdr = com.particlesdevs.photoncamera.processing.ultrahdr.UltraHdrContainer
++                .encode(base, gain, 0f, 2f, 2f);
++        byte[] tagged = JpegColorProfile.ensureIcc(hdr, new byte[64]);
++        byte[] mpf = {'M','P','F',0};
++        int baseOffset = indexOf(tagged, mpf) + 4;
++        java.nio.ByteBuffer tiff = java.nio.ByteBuffer.wrap(tagged, baseOffset,
++                tagged.length - baseOffset).slice().order(java.nio.ByteOrder.LITTLE_ENDIAN);
++        int entry = 50;
++        int secondary = baseOffset + tiff.getInt(entry + 24);
++        assertEquals(secondary, tiff.getInt(entry + 4));
++        assertEquals(tagged.length, secondary + tiff.getInt(entry + 20));
++        assertEquals(0xff, tagged[secondary] & 255);
++        assertEquals(0xd8, tagged[secondary + 1] & 255);
++        assertArrayEquals(tagged, JpegColorProfile.ensureIcc(tagged, new byte[64]));
++    }
++
+     private static int indexOf(byte[] haystack, byte[] needle) {
+         outer:
+         for (int i = 0; i + needle.length <= haystack.length; i++) {
+diff --git a/docs/pixel8a-migration.md b/docs/pixel8a-migration.md
+new file mode 100644
+index 0000000..9688f1d
+--- /dev/null
++++ b/docs/pixel8a-migration.md
+@@ -0,0 +1,38 @@
++# Pixel 8a development base
++
++Upstream: eszdman/PhotonCamera v0.9827815, commit
++`22a111684e0ca3e5fcfbbe10a33475acfa8b4e6d`. Keep the old Pixel 8a
++branch separately. Preserve upstream RAW capture, motion, noise reduction,
++alignment, and burst controls.
++
++## First quality pass (experimental)
++
++- Default burst 24 frames; RAW file export and quad Bayer disabled.
++  The processing pipeline still uses RAW. Ultra HDR JPEG and Display P3
++  enabled; watermark disabled. Mildly stronger contrast, saturation,
++  sharpening and gain. Existing installed preferences are not overwritten.
++- Advanced native tunables: PostPipeline.outputScale (1.00–2.00, 0.01
++  steps, default 1.00); uses the upstream still-image crop reconstruction
++  path. This enlarges raster dimensions, not sensor resolution, and does
++  not prove additional detail. GPU-size/allocation exceptions retry at
++  native dimensions. Native process termination cannot be caught.
++- Rebase two-image MPF offsets and primary length after JPEG ICC tagging.
++  Independently correct scene-luma scaling and color-space consistency;
++  HDR highlight strength is adjustable but defaults to 1.00.
++  Do not manufacture gain for a flat or clipped source.
++
++## Validation before release
++
++Build native and Android code, run JpegColorProfileTest and full unit
++tests, and verify generated tunable schema. On Pixel 8a compare native
++and 1.25, 1.50, 1.75, 2.00 scale at 1x and 2x lenses and in 16:9.
++Check actual dimensions, aspect, colour, orientation, JPEG decoder gain
++map recognition, MPF lengths, SDR/HDR appearance under an HDR display,
++memory pressure and failure fallback. Include moving subjects and indoor
++scenes. Compare stock Pixel Camera at matched field of view. Do not
++increase default burst depth until latency and visual benefit are measured.
++
++The main viewfinder and camera identity are unchanged in this first pass.
++Add a dedicated output megapixel readout and clean mode menus after the
++device tests. No verified APK yet; no full Android toolchain in this
++checkout.
+-- 
+2.56.1
+
