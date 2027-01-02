@@ -1,0 +1,51 @@
+name: Pixel 8a clean base V2 APK
+on:
+  push:
+    branches: [pixel8a-eszdman-0.9827815]
+    paths: ['.github/workflows/build-clean-pixel8a-v2.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare original source, scale control and quality profile
+        shell: bash
+        run: |
+          cp migration/eszdman-pixel8a-clean-v2.patch "$RUNNER_TEMP/clean.patch"
+          git fetch --depth=1 https://github.com/eszdman/PhotonCamera.git refs/tags/v0.9827815
+          test "$(git rev-parse FETCH_HEAD^{commit})" = "22a111684e0ca3e5fcfbbe10a33475acfa8b4e6d"
+          git checkout --detach FETCH_HEAD
+          git apply --check "$RUNNER_TEMP/clean.patch"
+          git apply "$RUNNER_TEMP/clean.patch"
+          git diff --check
+          python3 -c 'import json; d=json.load(open("app/src/main/assets/pixel8a_quality_defaults.json")); assert set(d) == {"main_preferences","tunable_settings"}; assert len(d["tunable_settings"]) == 42; assert d["tunable_settings"]["PostPipeline.demosaicingMethod"] == "tca4pyr"; assert d["main_preferences"]["pref_frame_count_key"] == "24"'
+          sed -i "s/applicationId 'com.particlesdevs.photoncamera.app'/applicationId 'com.particlesdevs.photoncamera.app.pixel8a.v2'/;s/abiFilters \"arm64-v8a\", \"armeabi-v7a\"/abiFilters \"arm64-v8a\"/;s/signingConfig signingConfigs.findByName('localRelease')/signingConfig signingConfigs.debug/" app/build.gradle
+          sed -i 's/>PhotonCamera<\//>Photon Pixel 8a V2<\//' app/src/main/res/values/strings.xml
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Build ARM64 optimized release APK
+        run: bash ./gradlew :app:assembleRelease --stacktrace
+      - name: Verify signature and bundled profile
+        shell: bash
+        run: |
+          apk=$(find app/build/outputs/apk/release -name '*.apk' -print -quit)
+          tools=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/aapt" dump badging "$apk" | head -n 8
+          unzip -p "$apk" assets/pixel8a_quality_defaults.json | cmp - app/src/main/assets/pixel8a_quality_defaults.json
+          mkdir -p "$RUNNER_TEMP/delivery"
+          cp "$apk" "$RUNNER_TEMP/delivery/PhotonCamera-Pixel8a-Clean-V2.apk"
+          sha256sum "$RUNNER_TEMP/delivery/"*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhotonCamera-Pixel8a-Clean-V2
+          path: ${{ runner.temp }}/delivery/*.apk
+          if-no-files-found: error
