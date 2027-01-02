@@ -1,4 +1,4 @@
-From f208bb27325eda5adccaec63d7d0d14495e7513b Mon Sep 17 00:00:00 2001
+From a42ebf4d84e172a764cd991ffceaab813d2f4aa8 Mon Sep 17 00:00:00 2001
 From: PhotonCamera Pixel 8a development <spspuneet@users.noreply.github.com>
 Date: Sat, 2 Jan 2027 11:56:00 +0530
 Subject: [PATCH] Clean upstream Pixel 8a preset and still photo scaling only
@@ -354,7 +354,7 @@ index f88963c..56efcb8 100644
              // Only generate once per fragment instance
              if (tunablePreferencesGenerated) {
 diff --git a/app/src/main/java/com/particlesdevs/photoncamera/ui/settings/custompreferences/TunableSeekBarPreference.java b/app/src/main/java/com/particlesdevs/photoncamera/ui/settings/custompreferences/TunableSeekBarPreference.java
-index 33f9a66..950f430 100644
+index 33f9a66..1c3763d 100644
 --- a/app/src/main/java/com/particlesdevs/photoncamera/ui/settings/custompreferences/TunableSeekBarPreference.java
 +++ b/app/src/main/java/com/particlesdevs/photoncamera/ui/settings/custompreferences/TunableSeekBarPreference.java
 @@ -40,6 +40,20 @@ public class TunableSeekBarPreference extends Preference {
@@ -382,7 +382,7 @@ index 33f9a66..950f430 100644
          holder.setDividerAllowedAbove(false);
          seekBar = (Slider) holder.findViewById(R.id.seekbar);
          seekBarValue = (TextView) holder.findViewById(R.id.seekbar_value);
-+        outputScaleSummary = outputScaleBaseMp > 0 ? holder.findViewById(android.R.id.summary) : null;
++        outputScaleSummary = outputScaleBaseMp > 0 ? (TextView) holder.findViewById(android.R.id.summary) : null;
          seekBarReset = holder.findViewById(R.id.seekbar_reset);
  
          if (seekBar != null) {
